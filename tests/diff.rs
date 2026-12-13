@@ -103,3 +103,23 @@ fn registry_fetch_is_left_pad() {
     let f = pkgdiff::diff_npm("left-pad", "1.2.0", "1.3.0").unwrap();
     assert!(!f.iter().any(|x| x.kind == Kind::ProcessExec), "{f:#?}");
 }
+
+#[test]
+fn bare_process_env_is_wildcard_env_access() {
+    let f = run("env_dump");
+    assert!(has(&f, Kind::EnvAccess, "*"), "{f:#?}");
+}
+
+#[test]
+fn non_literal_require_is_dynamic_code() {
+    let f = run("dynamic_require");
+    assert!(has(&f, Kind::DynamicCode, "require(dynamic)"), "{f:#?}");
+}
+
+/// A file we cannot parse is a signal (obfuscation / evasion), not something to skip silently.
+#[test]
+fn new_unparseable_file_is_reported() {
+    let f = run("broken_js");
+    assert!(has(&f, Kind::Unparseable, "garbage.js"), "{f:#?}");
+    assert!(!f.iter().any(|x| x.kind == Kind::Unparseable && x.file == "index.js"), "{f:#?}");
+}
