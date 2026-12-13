@@ -1,0 +1,105 @@
+//! v0.1 spec. Fixtures are harmless "fake malware" (see CLAUDE.md, Tier 1): parsed, never run.
+//!
+//! Semantics: capabilities are compared at PACKAGE level, keyed by (kind, detail).
+//! A finding is reported only if (kind, detail) is absent from the old version.
+//! Line numbers / file moves alone never produce findings.
+
+use pkgdiff::{diff_paths, Finding, Kind};
+use std::path::{Path, PathBuf};
+
+fn fx(case: &str, side: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(case).join(side)
+}
+
+fn run(case: &str) -> Vec<Finding> {
+    diff_paths(&fx(case, "old"), &fx(case, "new")).expect("diff should succeed")
+}
+
+fn has(f: &[Finding], kind: Kind, detail: &str) -> bool {
+    f.iter().any(|x| x.kind == kind && x.detail == detail)
+}
+
+#[test]
+fn postinstall_exfil() {
+    let f = run("postinstall_exfil");
+    assert!(has(&f, Kind::InstallScript, "postinstall: node setup.js"), "{f:#?}");
+    assert!(has(&f, Kind::Network, "https"), "{f:#?}");
+    assert!(has(&f, Kind::EnvAccess, "NPM_TOKEN"), "{f:#?}");
+    // non-install scripts are not install hooks
+    assert!(!f.iter().any(|x| x.detail.starts_with("test")), "{f:#?}");
+    // location points at the right file and line
+    let net = f.iter().find(|x| x.kind == Kind::Network).unwrap();
+    assert_eq!((net.file.as_str(), net.line), ("setup.js", 2));
+}
+
+#[test]
+fn eval_base64() {
+    let f = run("eval_base64");
+    assert!(has(&f, Kind::DynamicCode, "eval"), "{f:#?}");
+    assert!(has(&f, Kind::DynamicCode, "Function"), "{f:#?}");
+    let e = f.iter().find(|x| x.detail == "eval").unwrap();
+    assert_eq!((e.file.as_str(), e.line), ("index.js", 3));
+}
+
+#[test]
+fn child_process_esm_import() {
+    let f = run("child_process");
+    assert!(has(&f, Kind::ProcessExec, "child_process"), "node: prefix must normalise: {f:#?}");
+}
+
+#[test]
+fn benign_bump_is_silent() {
+    let f = run("benign_bump");
+    assert!(f.is_empty(), "benign bump must produce no findings: {f:#?}");
+}
+
+#[test]
+fn broken_js_does_not_crash_and_fetch_is_network() {
+    let f = run("broken_js");
+    assert!(has(&f, Kind::Network, "fetch"), "{f:#?}");
+}
+
+#[test]
+fn same_version_is_silent() {
+    let p = fx("postinstall_exfil", "new");
+    assert!(diff_paths(&p, &p).unwrap().is_empty());
+}
+
+/// npm tarballs wrap everything in `package/`; a .tgz input must give the same result as the dir.
+#[test]
+fn tgz_input_matches_dir() {
+    let dir = std::env::temp_dir().join(format!("pkgdiff-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let tgz = dir.join("new.tgz");
+    {
+        let gz = flate2::write::GzEncoder::new(
+            std::fs::File::create(&tgz).unwrap(),
+            flate2::Compression::fast(),
+        );
+        let mut t = tar::Builder::new(gz);
+        t.append_dir_all("package", fx("postinstall_exfil", "new")).unwrap();
+        t.into_inner().unwrap().finish().unwrap();
+    }
+    let from_tgz = diff_paths(&fx("postinstall_exfil", "old"), &tgz).unwrap();
+    let from_dir = run("postinstall_exfil");
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(from_tgz, from_dir);
+}
+
+/// Safety rule from CLAUDE.md: the tool never spawns processes.
+#[test]
+fn no_subprocess_in_src() {
+    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+        let p = entry.unwrap().path();
+        let src = std::fs::read_to_string(&p).unwrap_or_default();
+        assert!(!src.contains("process::Command"), "{} spawns a process", p.display());
+    }
+}
+
+/// Real registry fetch. Run with `cargo test -- --ignored`.
+#[test]
+#[ignore]
+fn registry_fetch_is_left_pad() {
+    let f = pkgdiff::diff_npm("left-pad", "1.2.0", "1.3.0").unwrap();
+    assert!(!f.iter().any(|x| x.kind == Kind::ProcessExec), "{f:#?}");
+}
