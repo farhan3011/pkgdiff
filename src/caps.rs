@@ -20,7 +20,15 @@ pub fn extract(files: &Files) -> Vec<Finding> {
             let r = catch_unwind(AssertUnwindSafe(|| js(path, &text)));
             match r {
                 Ok(Some(f)) => out.extend(f),
-                _ => eprintln!("warning: skipping unparseable {path}"),
+                _ => {
+                    eprintln!("warning: cannot parse {path}");
+                    out.push(Finding {
+                        kind: Kind::Unparseable,
+                        detail: path.clone(),
+                        file: path.clone(),
+                        line: 1,
+                    });
+                }
             }
         }
     }
@@ -104,6 +112,10 @@ fn ident<'e>(e: &'e Expression) -> Option<&'e str> {
     }
 }
 
+fn is_env(object: &Expression, prop: &str) -> bool {
+    prop == "env" && ident(object) == Some("process")
+}
+
 fn is_process_env(e: &Expression) -> bool {
     matches!(e, Expression::StaticMemberExpression(m)
         if m.property.name == "env" && ident(&m.object) == Some("process"))
@@ -117,10 +129,13 @@ impl<'a> Visit<'a> for V<'_> {
     }
 
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
-        if let Expression::StringLiteral(s) = &it.source
-            && let Some(m) = s.value.as_str()
-        {
-            self.module(m, it.span.start);
+        match &it.source {
+            Expression::StringLiteral(s) => {
+                if let Some(m) = s.value.as_str() {
+                    self.module(m, it.span.start);
+                }
+            }
+            _ => self.add(Kind::DynamicCode, "require(dynamic)", it.span.start),
         }
         walk::walk_import_expression(self, it);
     }
@@ -133,6 +148,7 @@ impl<'a> Visit<'a> for V<'_> {
                     self.module(m, start)
                 }
             }
+            (Some("require"), _) => self.add(Kind::DynamicCode, "require(dynamic)", start),
             (Some("fetch"), _) => self.add(Kind::Network, "fetch", start),
             (Some("eval"), _) => self.add(Kind::DynamicCode, "eval", start),
             (Some("Function"), _) => self.add(Kind::DynamicCode, "Function", start),
@@ -150,11 +166,16 @@ impl<'a> Visit<'a> for V<'_> {
         walk::walk_new_expression(self, it);
     }
 
+    // Keyed accesses (`process.env.X`) skip walking their object, so a `process.env`
+    // reaching this visitor is a bare use (dump, spread, destructuring) -> "*".
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
-        if is_process_env(&it.object) {
+        if is_env(&it.object, &it.property.name) {
+            self.add(Kind::EnvAccess, "*", it.span.start);
+        } else if is_process_env(&it.object) {
             self.add(Kind::EnvAccess, it.property.name.as_str(), it.span.start);
+        } else {
+            walk::walk_static_member_expression(self, it);
         }
-        walk::walk_static_member_expression(self, it);
     }
 
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
@@ -164,7 +185,9 @@ impl<'a> Visit<'a> for V<'_> {
                 _ => "*",
             };
             self.add(Kind::EnvAccess, key, it.span.start);
+            self.visit_expression(&it.expression);
+        } else {
+            walk::walk_computed_member_expression(self, it);
         }
-        walk::walk_computed_member_expression(self, it);
     }
 }

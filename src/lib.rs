@@ -23,6 +23,8 @@ pub enum Kind {
     DynamicCode,
     /// Reading an environment variable.
     EnvAccess,
+    /// A JS file that failed to parse (possible obfuscation or evasion).
+    Unparseable,
 }
 
 /// One capability found at a location.
