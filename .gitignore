@@ -3,3 +3,8 @@ samples/
 *.zip
 *.tgz
 .DS_Store
+
+
+# Added by cargo
+
+/target

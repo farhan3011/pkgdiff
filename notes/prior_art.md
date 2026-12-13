@@ -1,0 +1,30 @@
+# Prior art (checked 2026-12-14)
+
+Stars/dates from the GitHub API (api.github.com/repos/...) on 2026-12-14. Feature claims from READMEs/docs fetched the same day; "not verified" = only seen in a search snippet or a summary of the page, not read in source.
+
+## Table
+
+| Tool | What it is | Version-to-version diff? | Registry-vs-git check? | Open source / activity | Source |
+|---|---|---|---|---|---|
+| Socket.dev | Commercial. Static "capability detection" (network, shell, fs, eval, env), install scripts, obfuscation, typosquats; GitHub PR monitoring | Partial. Flags "dependency updates that introduce new risky API usage" and has a web diff page per version pair (not verified in depth). Hosted only | Not mentioned in FAQ | Backend closed. `socket-cli` is a client: 351 stars, pushed 2026-12-13, license NOASSERTION | docs.socket.dev/docs/faq ; github.com/SocketDev/socket-cli ; feedback.socket.dev/feature-requests/p/show-diff-between-package-versions |
+| DataDog/guarddog | Heuristics on ONE version. Semgrep rules (source) + YARA (language-agnostic) + Python metadata checks | No (README has no version-compare feature) | Yes, narrow: metadata rules `repository_integrity_mismatch` (PyPI) and `npm_metadata_mismatch` (npm). README does not say what exactly is compared; not verified | Apache-2.0, 1.28k stars, pushed 2026-12-04, latest release v3.2.0 (2026-08-12) | github.com/DataDog/guarddog (+ blob/v2/README.md) |
+| Packj (ossillate-inc) | Static analysis by default; dynamic via `--trace` (strace on install); metadata checks | No | No | AGPL-3.0, 696 stars, last push 2026-09-17, last tagged release v0.15-beta on 2023-02-01 (low activity) | github.com/ossillate-inc/packj |
+| OpenSSF package-analysis | Dynamic: detonates packages in gVisor sandbox, records strace/network | Says it "tracks changes in behaviour over time"; no diff tool seen in README | No | Apache-2.0, 928 stars, pushed 2026-12-12, rel-38 (2026-05-20). Also feeds ossf/malicious-packages (655 stars) | github.com/ossf/package-analysis |
+| **aegis-scan** (z8run/aegis, Rust) | Rust npm scanner: tree-sitter AST, taint, install-script, obfuscation, maintainers, typosquat, SARIF, GitHub Action | **Yes**: `--compare <version>`, `analyzers/diff.rs` flags network egress, child_process, eval, fs write, credential reads | **Yes**: provenance analyzer compares tarball vs declared GitHub repo, flags injected files | MIT, **5 stars**, created 2026-04-03, last push 2026-06-29, v0.3.0 (2026-04-06). npm only. No published benchmark seen (not verified) | github.com/z8run/aegis ; docs.rs/crate/aegis-scan/0.3.0/source/src/analyzers/provenance.rs and diff.rs |
+| MUAD'DIB (dnszlsk) | npm/PyPI scanner, AST + behavioural chains + IOC feeds; has a version-diff mode | Yes per README snippet (not verified in source) | Not seen | AGPL-3.0, 17 stars, created 2026-01, pushed 2026-12-13 | github.com/dnszlsk/muad-dib ; search results |
+| bumpdiff (npm) | Lockfile diff to flag install scripts, new capabilities, new hosts, new publisher | Yes, regex-based (commented-out `require` matches) | No | Tiny (4 weekly downloads per Socket page) | socket.dev/npm/package/bumpdiff |
+| npm package-audit / Intrinsic Package Diff / `npm diff` | One-off tarball-vs-git-tag audit (npm); file-level tarball diff tool; built-in npm diff | File diff only, no capability analysis | package-audit: yes, tag vs tarball, "lots of false positives" per its author | package-audit is a one-off, not a maintained tool | github.com/npm/package-audit ; medium.com/intrinsic/introducing-package-diff-for-npm-e6487cc9b434 ; docs.npmjs.com/cli/v11/commands/npm-diff |
+| Aikido safe-chain | Blocks known-malicious installs at install time (npm/pip/uv etc.) | Not a diff tool | No | 1.97k stars, pushed 2026-12-10, license NOASSERTION | github.com/AikidoSec/safe-chain |
+| LavaMoat (allow-scripts, etc.) | Sandboxing/allowlisting of install scripts and runtime | No | No | MIT, 1.25k stars, pushed 2026-12-11 | github.com/LavaMoat/LavaMoat |
+| Phylum/Veracode, Snyk, StepSecurity | Commercial | Not checked | Not checked | Closed | not researched (time) |
+
+Datasets (for evaluation): DataDog/malicious-software-packages-dataset (Apache-2.0, 401 stars, pushed 2026-12-11), ossf/malicious-packages (Apache-2.0, 655 stars, pushed 2026-12-13).
+Academic: "SCORED '23" diff-based malicious update detection (plai.ifi.lmu.de/publications/scored23-diff-codeql.pdf), not read.
+
+## Verdict (blunt)
+
+- **"Nobody does version-to-version capability diff" is FALSE.** Socket does it commercially and aegis-scan (Rust, MIT, npm) ships `--compare` and a tarball-vs-GitHub provenance check. Also MUAD'DIB and bumpdiff. Do not claim novelty on the idea.
+- **"Registry-vs-git check" is also not new.** guarddog has metadata mismatch rules, aegis-scan does a file-level tarball-vs-repo compare, npm/package-audit did it once and reported many false positives. Doing it well at the tagged commit (handling build artifacts, `files` field, generated dist/) is hard and is where false positives will live.
+- **The real remaining gap is evidence, not features.** I found no published recall / false-alarm numbers for any of these tools on named historical attacks vs top-1000 benign bumps (absence in what I read, not proof). aegis-scan has 5 stars and looks like an early solo project; its heuristics are likely shallow. A reproducible benchmark with a head-to-head table (guarddog, aegis-scan, pkgdiff) is the defensible contribution.
+- **PyPI is the thinner side.** The diff-capable tools found are npm-first. A real PyPI diff (setup.py, `.pth`, build backends, wheels vs sdist) plus npm in one tool is a reasonable differentiator.
+- **Recommendation:** keep the project, re-pitch it as "benchmarked, fast, npm+PyPI Rust capability-diff" not "first". Before building, read aegis-scan's diff.rs and provenance.rs and run it on the benchmark set as the baseline; consider whether to contribute upstream versus build separately (as a learning project, building is still fine). Resume claim must be the measured numbers.
