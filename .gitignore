@@ -8,3 +8,4 @@ samples/
 # Added by cargo
 
 /target
+bench/results/*.jsonl
