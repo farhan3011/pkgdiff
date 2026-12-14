@@ -123,3 +123,28 @@ fn new_unparseable_file_is_reported() {
     assert!(has(&f, Kind::Unparseable, "garbage.js"), "{f:#?}");
     assert!(!f.iter().any(|x| x.kind == Kind::Unparseable && x.file == "index.js"), "{f:#?}");
 }
+
+/// DataDog dataset layout: password "infected", package nested as `tmp/<rand>/<name>/package/...`
+/// next to a sibling metadata json. The package root is the shallowest dir holding package.json.
+#[test]
+fn encrypted_dataset_zip_matches_dir() {
+    use std::io::Write;
+    let dir = std::env::temp_dir().join(format!("pkgdiff-zip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let zpath = dir.join("2025-01-01-demo-lib-v1.0.1.zip");
+    {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zpath).unwrap());
+        let opts = zip::write::SimpleFileOptions::default().with_deprecated_encryption(b"infected");
+        let root = fx("postinstall_exfil", "new");
+        for name in ["package.json", "index.js", "setup.js"] {
+            z.start_file(format!("tmp/tmpabc/demo-lib/package/{name}"), opts).unwrap();
+            z.write_all(&std::fs::read(root.join(name)).unwrap()).unwrap();
+        }
+        z.start_file("tmp/tmpabc/demo-lib/package_info-demo-lib-1.0.1.json", opts).unwrap();
+        z.write_all(b"{}").unwrap();
+        z.finish().unwrap();
+    }
+    let from_zip = diff_paths(&fx("postinstall_exfil", "old"), &zpath).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(from_zip, run("postinstall_exfil"));
+}
