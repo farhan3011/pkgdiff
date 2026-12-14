@@ -15,7 +15,11 @@ pub fn load(path: &Path) -> Result<Files> {
         Ok(out)
     } else {
         let f = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
-        unpack(f)
+        if path.extension().is_some_and(|e| e == "zip") {
+            unzip(f)
+        } else {
+            unpack(f)
+        }
     }
 }
 
@@ -36,7 +40,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Files) -> Result<()> {
     Ok(())
 }
 
-/// Unpack a gzipped tarball in memory, stripping the single top-level directory if there is one.
+/// Unpack a gzipped tarball in memory (see [`normalize`] for the package root).
 pub fn unpack(gz: impl Read) -> Result<Files> {
     let mut files = Files::new();
     for e in tar::Archive::new(flate2::read::GzDecoder::new(gz)).entries()? {
@@ -49,15 +53,50 @@ pub fn unpack(gz: impl Read) -> Result<Files> {
         e.read_to_end(&mut buf)?;
         files.push((path, buf));
     }
-    let top = |p: &str| p.split('/').next().unwrap_or("").to_string();
-    if let Some((first, _)) = files.first() {
-        let t = top(first);
-        if files.iter().all(|(p, _)| p.contains('/') && top(p) == t) {
-            for (p, _) in &mut files {
-                *p = p[t.len() + 1..].to_string();
-            }
+    Ok(normalize(files))
+}
+
+/// Unpack a zip in memory. Entries are decrypted with the dataset password if encrypted.
+fn unzip(f: std::fs::File) -> Result<Files> {
+    let mut z = zip::ZipArchive::new(f)?;
+    let mut files = Files::new();
+    for i in 0..z.len() {
+        let mut buf = Vec::new();
+        // Plain entries ignore the password; encrypted ones need it.
+        let mut e = z.by_index_decrypt(i, b"infected")?;
+        if e.is_dir() {
+            continue;
+        }
+        let name = e.name().replace('\\', "/");
+        e.read_to_end(&mut buf)?;
+        files.push((name, buf));
+    }
+    Ok(normalize(files))
+}
+
+/// Make the package root the directory of the shallowest `package.json` (outside node_modules),
+/// dropping files outside it. Without one, strip a single shared top-level directory.
+fn normalize(mut files: Files) -> Files {
+    let in_nm = |p: &str| p.starts_with("node_modules/") || p.contains("/node_modules/");
+    files.retain(|(p, _)| !in_nm(p));
+    let root = files
+        .iter()
+        .map(|(p, _)| p.as_str())
+        .filter(|p| *p == "package.json" || p.ends_with("/package.json"))
+        .min_by_key(|p| p.matches('/').count())
+        .map(|p| p.strip_suffix("package.json").unwrap_or("").to_string());
+    let prefix = root.or_else(|| {
+        let top = files.first()?.0.split('/').next()?.to_string() + "/";
+        files
+            .iter()
+            .all(|(p, _)| p.starts_with(&top))
+            .then_some(top)
+    });
+    if let Some(prefix) = prefix {
+        files.retain(|(p, _)| p.starts_with(&prefix));
+        for (p, _) in &mut files {
+            p.drain(..prefix.len());
         }
     }
-    files.retain(|(p, _)| !p.starts_with("node_modules/") && !p.contains("/node_modules/"));
-    Ok(files)
+    files
 }
