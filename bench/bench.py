@@ -4,7 +4,7 @@
 Safety: archives are only downloaded and handed to `pkgdiff`, which parses them in memory.
 Nothing here extracts, installs or executes package code."""
 import argparse, concurrent.futures as cf, json, os, random, re, statistics, subprocess, sys
-import tarfile, io, time, urllib.parse, urllib.request
+import tarfile, io, threading, time, urllib.parse, urllib.request
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -47,7 +47,7 @@ def registry(name):
 def fetch_file(url, dest):
     if not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(dest.suffix + ".part")
+        tmp = dest.with_suffix(f"{dest.suffix}.{threading.get_ident()}.part")
         tmp.write_bytes(get(url, binary=True))
         tmp.rename(dest)
     return dest

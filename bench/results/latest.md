@@ -1,27 +1,27 @@
 # pkgdiff benchmark
 
-Generated 2026-12-14 14:21.
+Generated 2026-12-14 14:22.
 
 | metric | value |
 |---|---|
 | recall (positives with >=1 finding) | 130/143 (90.9%) |
-| false-alarm rate (negatives with >=1 finding) | 12/382 (3.1%) |
+| false-alarm rate (negatives with >=1 finding) | 12/395 (3.0%) |
 | recall, ignoring EnvAccess-only | 129/143 (90.2%) |
-| false-alarm, ignoring EnvAccess-only | 5/382 (1.3%) |
-| median / p95 ms per diff | 7 / 175 |
+| false-alarm, ignoring EnvAccess-only | 5/395 (1.3%) |
+| median / p95 ms per diff | 9 / 171 |
 
-Pairs run: 143 positive, 382 negative. Errors (excluded): {'neg': 13}.
+Pairs run: 143 positive, 395 negative. Errors (excluded): none.
 Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
 
 ## Per-kind trigger rate
 
 | kind | positives | negatives |
 |---|---|---|
-| dynamic_code | 95/143 (66.4%) | 4/382 (1.0%) |
-| env_access | 123/143 (86.0%) | 8/382 (2.1%) |
-| install_script | 120/143 (83.9%) | 0/382 (0.0%) |
-| network | 119/143 (83.2%) | 2/382 (0.5%) |
-| process_exec | 67/143 (46.9%) | 0/382 (0.0%) |
+| dynamic_code | 95/143 (66.4%) | 4/395 (1.0%) |
+| env_access | 123/143 (86.0%) | 8/395 (2.0%) |
+| install_script | 120/143 (83.9%) | 0/395 (0.0%) |
+| network | 119/143 (83.2%) | 2/395 (0.5%) |
+| process_exec | 67/143 (46.9%) | 0/395 (0.0%) |
 
 ## Positives by zip month
 
@@ -47,10 +47,10 @@ Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
 - 1x `env_access` BABEL_TYPES_8_BREAKING (lib/definitions/core.js)
 - 1x `env_access` PATHEXT (src/util/command.js)
 - 1x `env_access` FORCE_COLOR (lib/index.js)
-- 1x `env_access` ENV (dist/pnpm.cjs)
-- 1x `env_access` COMSPEC (dist/pnpm.cjs)
-- 1x `env_access` PATH (dist/pnpm.cjs)
-- 1x `network` XMLHttpRequest (dist/pnpm.cjs)
+- 1x `env_access` PNP_DEBUG_LEVEL (dist/pnpm.cjs)
+- 1x `env_access` ZSH_VERSION (dist/pnpm.cjs)
+- 1x `env_access` TABTAB_DEBUG (dist/pnpm.cjs)
+- 1x `env_access` NU_VERSION (dist/pnpm.cjs)
 
 ## Missed positives (13)
 
