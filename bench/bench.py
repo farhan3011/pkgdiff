@@ -169,6 +169,9 @@ def summarize(recs, skips):
           f"| false-alarm rate (negatives with >=1 finding) | {pct(sum(map(hit, neg)), len(neg))} |",
           f"| recall, ignoring EnvAccess-only | {pct(sum(map(hit2, pos)), len(pos))} |",
           f"| false-alarm, ignoring EnvAccess-only | {pct(sum(map(hit2, neg)), len(neg))} |"]
+    hit3 = lambda r: any(f["kind"] != "new_dependency" for f in r["findings"])
+    L += [f"| recall, ignoring NewDependency-only | {pct(sum(map(hit3, pos)), len(pos))} |",
+          f"| false-alarm, ignoring NewDependency-only | {pct(sum(map(hit3, neg)), len(neg))} |"]
     ms = sorted(r["ms"] for r in ok if r["ms"] is not None)
     if ms:
         L += [f"| median / p95 ms per diff | {statistics.median(ms):.0f} / {ms[int(0.95 * (len(ms) - 1))]} |"]
@@ -204,6 +207,10 @@ def main():
     ap.add_argument("--limit-pos", type=int, default=150)
     ap.add_argument("--top", type=int, default=200)
     ap.add_argument("--bumps", type=int, default=2)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--exclude", help="jsonl of an earlier run; its positives are skipped")
+    ap.add_argument("--top-offset", type=int, default=0)
+    ap.add_argument("--out", default=str(ROOT / "bench/results/latest.md"))
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
@@ -213,8 +220,11 @@ def main():
     mal_versions = defaultdict(set)
     for p in listing:
         mal_versions[p["name"]].add(p["ver"])
-    sample = random.Random(0).sample(sorted(listing, key=lambda p: p["path"]), min(a.limit_pos, len(listing)))
-    names = top_names(a.top)
+    if a.exclude:
+        done = {(r["name"], r["new"]) for r in map(json.loads, open(a.exclude)) if r["label"] == "pos"}
+        listing = [p for p in listing if (p["name"], p["ver"]) not in done]
+    sample = random.Random(a.seed).sample(sorted(listing, key=lambda p: p["path"]), min(a.limit_pos, len(listing)))
+    names = top_names(a.top_offset + a.top)[a.top_offset:]
     print(f"plan: {len(listing)} compromised_lib zips ({len(mal_versions)} packages), sampling {len(sample)}; "
           f"top {len(names)} packages x {a.bumps} bumps")
     print("sample months:", dict(Counter(p["date"][:7] for p in sample)))
@@ -242,8 +252,9 @@ def main():
     out.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     (out / f"{stamp}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+    print("jsonl:", out / f"{stamp}.jsonl")
     md = summarize(recs, skips)
-    (out / "latest.md").write_text(md)
+    Path(a.out).write_text(md)
     print(md)
 
 
