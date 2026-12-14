@@ -25,6 +25,10 @@ pub enum Kind {
     EnvAccess,
     /// A JS file that failed to parse (possible obfuscation or evasion).
     Unparseable,
+    /// A dependency added in package.json.
+    NewDependency,
+    /// A JS file whose longest line grew past 1000 chars (minified or packed).
+    Obfuscation,
 }
 
 /// One capability found at a location.
@@ -54,10 +58,41 @@ fn diff(old: source::Files, new: source::Files) -> Vec<Finding> {
         .into_iter()
         .filter(|f| !seen.contains(&(f.kind, f.detail.clone())))
         .collect();
+    found.extend(obfuscated(&old, &new));
     found.sort_by(|a, b| (&a.file, a.line, &a.detail).cmp(&(&b.file, b.line, &b.detail)));
     let mut dup = HashSet::new();
     found.retain(|f| dup.insert((f.kind, f.detail.clone())));
     found
+}
+
+/// JS files present in both versions whose longest line went from <= 1000 to > 1000 chars.
+fn obfuscated(old: &source::Files, new: &source::Files) -> Vec<Finding> {
+    let longest = |b: &[u8]| {
+        b.split(|&c| c == b'\n')
+            .enumerate()
+            .map(|(i, l)| (l.len(), i))
+            .max()
+            .unwrap_or((0, 0))
+    };
+    let mut out = Vec::new();
+    for (path, nb) in new {
+        if !matches!(path.rsplit('.').next(), Some("js" | "cjs" | "mjs")) {
+            continue;
+        }
+        let Some((_, ob)) = old.iter().find(|(p, _)| p == path) else {
+            continue;
+        };
+        let (len, line) = longest(nb);
+        if len > 1000 && longest(ob).0 <= 1000 {
+            out.push(Finding {
+                kind: Kind::Obfuscation,
+                detail: path.clone(),
+                file: path.clone(),
+                line: line as u32 + 1,
+            });
+        }
+    }
+    out
 }
 
 fn fetch_tarball(name: &str, ver: &str) -> Result<source::Files> {

@@ -39,6 +39,19 @@ fn install_scripts(text: &str, out: &mut Vec<Finding>) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
         return;
     };
+    for section in ["dependencies", "optionalDependencies"] {
+        for name in v[section].as_object().into_iter().flat_map(|m| m.keys()) {
+            let line = text
+                .lines()
+                .position(|l| l.contains(&format!("\"{name}\"")));
+            out.push(Finding {
+                kind: Kind::NewDependency,
+                detail: name.clone(),
+                file: "package.json".into(),
+                line: line.unwrap_or(0) as u32 + 1,
+            });
+        }
+    }
     for name in ["preinstall", "install", "postinstall"] {
         if let Some(cmd) = v["scripts"][name].as_str() {
             let line = text
@@ -92,6 +105,12 @@ impl V<'_> {
         });
     }
 
+    fn host(&mut self, host: Option<String>, offset: u32) {
+        if let Some(h) = host {
+            self.add(Kind::Network, &format!("host:{h}"), offset);
+        }
+    }
+
     fn module(&mut self, name: &str, offset: u32) {
         let m = name.strip_prefix("node:").unwrap_or(name);
         let kind = match m {
@@ -110,6 +129,26 @@ fn ident<'e>(e: &'e Expression) -> Option<&'e str> {
         Expression::Identifier(i) => Some(i.name.as_str()),
         _ => None,
     }
+}
+
+/// `fetch(...)`, or `.get`/`.request` on an identifier named http/https.
+fn is_net_call(callee: &Expression) -> bool {
+    match callee {
+        Expression::Identifier(i) => i.name == "fetch",
+        Expression::StaticMemberExpression(m) => {
+            matches!(m.property.name.as_str(), "get" | "request")
+                && matches!(ident(&m.object), Some("http" | "https"))
+        }
+        _ => false,
+    }
+}
+
+/// Hostname of an absolute `scheme://host[:port]/...` URL.
+fn url_host(u: &str) -> Option<String> {
+    let rest = u.split_once("://")?.1;
+    let auth = rest.split(['/', '?', '#']).next()?;
+    let host = auth.rsplit('@').next()?.split(':').next()?;
+    (!host.is_empty()).then(|| host.to_lowercase())
 }
 
 fn is_env(object: &Expression, prop: &str) -> bool {
@@ -149,21 +188,43 @@ impl<'a> Visit<'a> for V<'_> {
                 }
             }
             (Some("require"), _) => self.add(Kind::DynamicCode, "require(dynamic)", start),
-            (Some("fetch"), _) => self.add(Kind::Network, "fetch", start),
             (Some("eval"), _) => self.add(Kind::DynamicCode, "eval", start),
             (Some("Function"), _) => self.add(Kind::DynamicCode, "Function", start),
             _ => {}
+        }
+        if is_net_call(&it.callee) {
+            match it.arguments.first() {
+                Some(Argument::StringLiteral(l)) => {
+                    self.host(l.value.as_str().and_then(url_host), start)
+                }
+                Some(Argument::ObjectExpression(o)) => {
+                    for p in &o.properties {
+                        if let ObjectPropertyKind::ObjectProperty(p) = p
+                            && matches!(&p.key, PropertyKey::StaticIdentifier(k) if k.name == "host" || k.name == "hostname")
+                            && let Expression::StringLiteral(l) = &p.value
+                        {
+                            self.host(l.value.as_str().map(String::from), start);
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
         walk::walk_call_expression(self, it);
     }
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
-        match ident(&it.callee) {
-            Some("Function") => self.add(Kind::DynamicCode, "Function", it.span.start),
-            Some(n @ ("WebSocket" | "XMLHttpRequest")) => self.add(Kind::Network, n, it.span.start),
-            _ => {}
+        if ident(&it.callee) == Some("Function") {
+            self.add(Kind::DynamicCode, "Function", it.span.start);
         }
         walk::walk_new_expression(self, it);
+    }
+
+    // Any reference to these globals counts (calls, `new`, prototype hooks), not `obj.fetch`.
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        if let n @ ("fetch" | "XMLHttpRequest" | "WebSocket") = it.name.as_str() {
+            self.add(Kind::Network, n, it.span.start);
+        }
     }
 
     // Keyed accesses (`process.env.X`) skip walking their object, so a `process.env`

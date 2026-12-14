@@ -68,7 +68,11 @@ fn report(label: &str, findings: &[Finding]) {
         let tag = format!("{:?}", f.kind);
         let line = format!("+ [{}] {}  ({}:{})", snake(&tag), f.detail, f.file, f.line);
         match f.kind {
-            Kind::ProcessExec | Kind::DynamicCode | Kind::InstallScript | Kind::Unparseable => {
+            Kind::ProcessExec
+            | Kind::DynamicCode
+            | Kind::InstallScript
+            | Kind::Unparseable
+            | Kind::Obfuscation => {
                 println!("{}", line.red())
             }
             _ => println!("{}", line.yellow()),
