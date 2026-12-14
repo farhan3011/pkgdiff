@@ -149,3 +149,32 @@ fn encrypted_dataset_zip_matches_dir() {
     std::fs::remove_dir_all(&dir).ok();
     assert_eq!(from_zip, run("postinstall_exfil"));
 }
+
+/// xrpl 2025: package already used fetch; the new version sends seeds to a new hard-coded host.
+#[test]
+fn new_literal_host_is_network() {
+    let f = run("literal_host");
+    assert!(has(&f, Kind::Network, "host:exfil.invalid"), "{f:#?}");
+    assert!(has(&f, Kind::Network, "host:beacon.invalid"), "{f:#?}");
+    assert!(!has(&f, Kind::Network, "host:api.example.com"), "existing host must be silent: {f:#?}");
+    assert!(!has(&f, Kind::Network, "fetch"), "{f:#?}");
+}
+
+/// @mastra 2026: only package.json changed, adding a malicious dependency.
+#[test]
+fn new_dependency_is_reported() {
+    let f = run("new_dependency");
+    assert!(has(&f, Kind::NewDependency, "easy-day-js"), "{f:#?}");
+    assert!(has(&f, Kind::NewDependency, "fsevents-helper"), "optionalDependencies count: {f:#?}");
+    assert!(!has(&f, Kind::NewDependency, "dayjs"), "a version bump is not a new dep: {f:#?}");
+    assert!(!has(&f, Kind::NewDependency, "zod"), "{f:#?}");
+}
+
+/// ansi-styles 2025: readable file gains a huge line, and hooks XMLHttpRequest without calling it.
+#[test]
+fn obfuscation_and_api_hooking() {
+    let f = run("obfuscated");
+    assert!(has(&f, Kind::Obfuscation, "index.js"), "{f:#?}");
+    assert!(!has(&f, Kind::Obfuscation, "dist/min.js"), "already-minified file must be silent: {f:#?}");
+    assert!(has(&f, Kind::Network, "XMLHttpRequest"), "references count, not just `new`: {f:#?}");
+}

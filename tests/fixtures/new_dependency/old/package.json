@@ -1,0 +1,1 @@
+{ "name": "demo-plugin", "version": "1.0.0", "dependencies": { "dayjs": "^1.11.0", "zod": "^3.0.0" } }
