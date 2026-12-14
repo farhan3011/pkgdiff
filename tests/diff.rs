@@ -129,6 +129,7 @@ fn new_unparseable_file_is_reported() {
 #[test]
 fn encrypted_dataset_zip_matches_dir() {
     use std::io::Write;
+    use zip::unstable::write::FileOptionsExt;
     let dir = std::env::temp_dir().join(format!("pkgdiff-zip-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let zpath = dir.join("2025-01-01-demo-lib-v1.0.1.zip");
