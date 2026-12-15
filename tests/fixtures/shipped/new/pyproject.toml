@@ -1,0 +1,4 @@
+[build-system]
+requires = []
+backend-path = ["_build"]
+build-backend = "be"

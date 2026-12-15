@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench
 
 R = bench.ROOT / "bench/results"
-DEV, HELD = R / "20261215-165711.jsonl", R / "20261215-165821.jsonl"  # latest npm tuning runs (match dev.md / heldout.md)
+DEV, HELD = R / "20261215-170531.jsonl", R / "20261215-170639.jsonl"  # latest npm tuning runs (match dev.md / heldout.md)
 HOOKS = ("preinstall", "install", "postinstall")
 PKGS = """esbuild sharp puppeteer @swc/core core-js husky electron bcrypt sqlite3 canvas cypress prisma @prisma/client
 playwright protobufjs nodemon es5-ext fsevents msw deasync re2 grpc node-sass leveldown utf-8-validate bufferutil
@@ -20,7 +20,7 @@ MAX_UNPACKED = 15_000_000
 SUMMARY = """- The 98.6% recall (275/279) is carried by a few waves: two campaigns (Shai-Hulud style preinstall/postinstall hooks) are 57% of positives; macro recall over 22 campaigns is 96.2%, the number to quote.
 - Without install hooks recall is 92.3% (n=52) and 89.7% without exec either (n=39); install_script alone gives 81.4% recall at 0.0% false-alarm, so "hook + network" is not the whole story but is most of it.
 - Every miss is a quiet no-hook compromise of a big package (axios, duckdb-wasm, opensearch, size-sensor): the realistic hardest case, and n is tiny. The ProvenanceDrop metadata signal (gitHead / attestation dropped) fires on all four, but as an alert it costs 0.8 to 1.9 points of false-alarm on tuning data, so it is informational only (see the per-kind table in dev.md and heldout.md).
-- The 0.6% tuning false-alarm rate (6/978: dev 1/395, heldout 5/583) is on ordinary bumps; bumps that introduce an install hook alert 14/16 (87.5%, by design), and legit native-build packages still alert 8.9% on routine recent bumps (5/56).
+- The 0.6% tuning false-alarm rate (6/977: dev 1/394, heldout 5/583) is on ordinary bumps; bumps that introduce an install hook alert 14/16 (87.5%, by design), and legit native-build packages still alert 8.9% on routine recent bumps (5/56).
 - Headline numbers are tuning-set numbers; only the FINAL set is unbiased, and the hook-introduction cohort should be reported next to the false-alarm rate.
 
 Most common false-alarm patterns in section 4:

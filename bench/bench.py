@@ -17,6 +17,17 @@ TOP_PYPI = "https://hugovk.github.io/top-pypi-packages/top-pypi-packages-30-days
 REPO = "DataDog/malicious-software-packages-dataset"
 UA = {"User-Agent": "pkgdiff-bench"}
 _meta = {}
+EPHEMERAL = False
+
+
+def wilson(k, n, z=1.96):
+    """95% Wilson score interval for k/n, as a string."""
+    if not n:
+        return "n/a"
+    p, d = k / n, 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * (p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5 / d
+    return f"[{100 * max(0, c - h):.2f}%, {100 * (c + h):.2f}%]"
 
 
 def get(url, retries=4, binary=False):
@@ -152,13 +163,29 @@ def tgz_path(name, ver, url=""):
 def prepare(pair):
     try:
         pair["old_file"] = tgz_path(pair["name"], pair["old"], pair["old_url"])
-        fetch_file(pair["old_url"], pair["old_file"])
         pair.setdefault("new_file", tgz_path(pair["name"], pair["new"], pair["new_url"]))
+        if EPHEMERAL:  # private copies (neighbouring pairs share versions); removed after the diff
+            tag = f".eph{threading.get_ident()}"
+            pair["old_file"] = pair["old_file"].with_name(pair["old_file"].name + tag)
+            pair["tmp"] = [pair["old_file"]]
+            if pair["label"] == "neg":
+                pair["new_file"] = pair["new_file"].with_name(pair["new_file"].name + tag)
+                pair["tmp"].append(pair["new_file"])
+        fetch_file(pair["old_url"], pair["old_file"])
         fetch_file(pair["new_url"], pair["new_file"])
         pair["error"] = None
     except Exception as e:
         pair["error"] = f"download: {e}"
     return pair
+
+
+def prepare_and_run(pair):
+    """--ephemeral: download, diff, then delete the clean tarballs (positives' zips stay)."""
+    try:
+        return run_pair(prepare(pair))
+    finally:
+        for f in pair.get("tmp", []):
+            f.unlink(missing_ok=True)
 
 
 def run_pair(pair):
@@ -204,6 +231,7 @@ def summarize(recs, skips):
     L += ["| metric | value |", "|---|---|",
           f"| **alert-recall** (positives with an `alert` finding) | {pct(sum(map(alert, pos)), len(pos))} |",
           f"| **alert-false-alarm** (negatives with an `alert` finding) | {pct(sum(map(alert, neg)), len(neg))} |",
+          f"| alert-false-alarm, 95% Wilson interval | {wilson(sum(map(alert, neg)), len(neg))} |",
           f"| recall (positives with >=1 finding) | {pct(sum(map(hit, pos)), len(pos))} |",
           f"| false-alarm rate (negatives with >=1 finding) | {pct(sum(map(hit, neg)), len(neg))} |",
           f"| recall, ignoring EnvAccess-only | {pct(sum(map(hit2, pos)), len(pos))} |",
@@ -256,9 +284,12 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "bench/results/latest.md"))
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--ephemeral", action="store_true",
+                    help="delete each downloaded clean tarball right after its diff (low disk)")
     a = ap.parse_args()
     a.workers = min(a.workers, 4)
-    global ECO, DATA
+    global ECO, DATA, EPHEMERAL
+    EPHEMERAL = a.ephemeral
     ECO, DATA = a.eco, Path.home() / "pkgdiff-samples" / a.eco
     if a.limit_pos is None:
         a.limit_pos = 10**9 if ECO == "pypi" else 150  # pypi: every compromised_lib zip
@@ -298,11 +329,13 @@ def main():
                 skips[why] += 1
         for ps in ex.map(lambda n: negative_pairs(n, a.bumps), names):
             pairs += ps
-        print(f"{len(pairs)} pairs; downloading...", flush=True)
-        pairs = list(ex.map(prepare, pairs))
-    recs = []
-    with cf.ThreadPoolExecutor(a.workers) as ex:
-        recs = list(ex.map(run_pair, pairs))
+        if a.ephemeral:
+            print(f"{len(pairs)} pairs; downloading and diffing one by one...", flush=True)
+            recs = list(ex.map(prepare_and_run, pairs))
+        else:
+            print(f"{len(pairs)} pairs; downloading...", flush=True)
+            pairs = list(ex.map(prepare, pairs))
+            recs = list(ex.map(run_pair, pairs))
 
     out = ROOT / "bench/results"
     out.mkdir(exist_ok=True)

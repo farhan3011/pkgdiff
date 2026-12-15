@@ -106,10 +106,12 @@ fn secret_like(name: &str) -> bool {
 
 /// Alert vs informational. Informational findings are still reported but do not fail CI.
 pub fn is_alert(f: &Finding) -> bool {
+    if f.file.ends_with(".py") && UNSHIPPED.with(|u| u.borrow().contains(&f.file)) {
+        return false;
+    }
     match f.kind {
         Kind::NewDependency => false,
-        // Measured on tuning data: +0.8..1.9 points false-alarm for a handful of quiet-compromise
-        // positives, over the 0.5-point budget. Reported, not alerting; flip to promote.
+        // Alone it costs 0.8..1.9 points of false-alarm; `alerts` promotes it when corroborated.
         Kind::ProvenanceDrop => false,
         Kind::DynamicCode if f.detail.ends_with("(literal)") => false,
         Kind::EnvAccess if !secret_like(&f.detail) => false,
@@ -132,6 +134,87 @@ pub fn is_alert(f: &Finding) -> bool {
     }
 }
 
+/// Alert flags for the findings of one diff. Like `is_alert`, but a `ProvenanceDrop` also alerts
+/// when the diff has any other new finding (informational included, but not a plain
+/// NewDependency): two independent weak signals.
+pub fn alerts(findings: &[Finding]) -> Vec<bool> {
+    let corroborated = findings
+        .iter()
+        .any(|f| !matches!(f.kind, Kind::NewDependency | Kind::ProvenanceDrop));
+    findings
+        .iter()
+        .map(|f| is_alert(f) || (f.kind == Kind::ProvenanceDrop && corroborated))
+        .collect()
+}
+
+/// The findings as JSON, with `alert` from `alerts`.
+pub fn findings_json(findings: &[Finding]) -> serde_json::Value {
+    let mut v = serde_json::to_value(findings).unwrap_or_default();
+    for (j, a) in v.as_array_mut().into_iter().flatten().zip(alerts(findings)) {
+        j["alert"] = a.into();
+    }
+    v
+}
+
+thread_local! {
+    /// `.py` files of the last `diff` on this thread that are not shipped (see `unshipped_py`).
+    // ponytail: a side channel because `Finding` has no room for a flag; per-thread, so each
+    // diff must be judged on the thread that ran it (the CLI and tests do).
+    static UNSHIPPED: std::cell::RefCell<HashSet<String>> = std::cell::RefCell::new(HashSet::new());
+}
+
+/// In an sdist (it has a top-level PKG-INFO) the `.py` files that are not installed: those not
+/// in an importable package (every dir up to the top or `src/` has `__init__.py`), not a
+/// top-level module, and not under a `build-system.backend-path` dir. Wheels and plain trees:
+/// everything is shipped.
+fn unshipped_py(new: &source::Files) -> HashSet<String> {
+    let has = |p: &str| new.iter().any(|(q, _)| q == p);
+    if !has("PKG-INFO") {
+        return HashSet::new();
+    }
+    let backend: Vec<String> = new
+        .iter()
+        .find(|(p, _)| p == "pyproject.toml")
+        .and_then(|(_, b)| std::str::from_utf8(b).ok()?.parse::<toml::Table>().ok())
+        .and_then(|t| {
+            let a = t
+                .get("build-system")?
+                .get("backend-path")?
+                .as_array()?
+                .clone();
+            Some(
+                a.iter()
+                    .filter_map(|d| d.as_str())
+                    .map(|d| format!("{}/", d.trim_matches(&['.', '/'][..])))
+                    .collect(),
+            )
+        })
+        .unwrap_or_default();
+    let importable = |path: &str, base: &str| {
+        let Some(rest) = path.strip_prefix(base) else {
+            return false;
+        };
+        let mut dir = base.to_string();
+        let parts: Vec<_> = rest.split('/').collect();
+        parts[..parts.len() - 1].iter().all(|d| {
+            dir = format!("{dir}{d}/");
+            has(&format!("{dir}__init__.py"))
+        })
+    };
+    new.iter()
+        .map(|(p, _)| p)
+        .filter(|p| p.ends_with(".py") && p.contains('/'))
+        .filter(|p| {
+            !(importable(p, "")
+                || importable(p, "src/")
+                || backend
+                    .iter()
+                    .any(|d| d != "/" && p.starts_with(d.as_str())))
+        })
+        .cloned()
+        .collect()
+}
+
 /// Compare two unpacked packages (directories or `.tgz`), returning capabilities new in `new`.
 pub fn diff_paths(old: &Path, new: &Path) -> Result<Vec<Finding>> {
     Ok(diff(source::load(old)?, source::load(new)?))
@@ -147,9 +230,14 @@ fn diff(old: source::Files, new: source::Files) -> Vec<Finding> {
         .filter(|f| !seen.contains(&(f.kind, f.detail.clone())))
         .collect();
     found.extend(obfuscated(&old, &new));
-    found.sort_by(|a, b| (&a.file, a.line, &a.detail).cmp(&(&b.file, b.line, &b.detail)));
+    UNSHIPPED.with(|u| *u.borrow_mut() = unshipped_py(&new));
+    // the same capability in several files is reported once, preferring an alerting location
+    found.sort_by(|a, b| {
+        (!is_alert(a), &a.file, a.line, &a.detail).cmp(&(!is_alert(b), &b.file, b.line, &b.detail))
+    });
     let mut dup = HashSet::new();
     found.retain(|f| dup.insert((f.kind, f.detail.clone())));
+    found.sort_by(|a, b| (&a.file, a.line, &a.detail).cmp(&(&b.file, b.line, &b.detail)));
     found
 }
 

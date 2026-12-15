@@ -1,8 +1,9 @@
 use clap::{Parser, Subcommand};
 use owo_colors::OwoColorize;
 use pkgdiff::{
-    Eco, Finding, Kind, diff_npm, diff_npm_from, diff_paths, diff_pypi, enrich_deps, is_alert,
-    lock_changes, provenance_drop_npm, provenance_from, provenance_npm, release_time, set_no_cache,
+    Eco, Finding, Kind, alerts, diff_npm, diff_npm_from, diff_paths, diff_pypi, enrich_deps,
+    findings_json, lock_changes, provenance_drop_npm, provenance_from, provenance_npm,
+    release_time, set_no_cache,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -224,19 +225,22 @@ fn main() -> ExitCode {
         }
     }
     if cli.json {
-        println!("{}", serde_json::to_string_pretty(&findings).unwrap());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&findings_json(&findings)).unwrap()
+        );
     } else {
         report(&label, &findings);
     }
-    ExitCode::from(u8::from(findings.iter().any(is_alert)))
+    ExitCode::from(u8::from(alerts(&findings).contains(&true)))
 }
 
 fn report(label: &str, findings: &[Finding]) {
     println!("{} new capabilities in {label}", findings.len());
-    for f in findings {
+    for (f, alert) in findings.iter().zip(alerts(findings)) {
         let tag = format!("{:?}", f.kind);
         let line = format!("+ [{}] {}  ({}:{})", snake(&tag), f.detail, f.file, f.line);
-        if !is_alert(f) {
+        if !alert {
             println!("{}", format!("{line} (info)").dimmed());
             continue;
         }
@@ -272,9 +276,14 @@ struct PkgResult {
     name: String,
     old: Option<String>,
     new: String,
+    #[serde(serialize_with = "ser_findings")]
     findings: Vec<Finding>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+}
+
+fn ser_findings<S: serde::Serializer>(f: &[Finding], s: S) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&findings_json(f), s)
 }
 
 fn lock(
@@ -341,7 +350,7 @@ fn lock(
     let results: Vec<_> = results.into_iter().map(|(_, r)| r).collect();
     let alerts = results
         .iter()
-        .filter(|r| r.findings.iter().any(is_alert))
+        .filter(|r| alerts(&r.findings).contains(&true))
         .count();
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&results)?);

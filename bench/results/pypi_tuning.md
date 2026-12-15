@@ -1,18 +1,19 @@
 # pkgdiff benchmark (pypi)
 
-Generated 2026-12-15 16:59.
+Generated 2026-12-15 17:07.
 
 | metric | value |
 |---|---|
-| **alert-recall** (positives with an `alert` finding) | 21/28 (75.0%) |
-| **alert-false-alarm** (negatives with an `alert` finding) | 9/396 (2.3%) |
+| **alert-recall** (positives with an `alert` finding) | 22/28 (78.6%) |
+| **alert-false-alarm** (negatives with an `alert` finding) | 6/396 (1.5%) |
+| alert-false-alarm, 95% Wilson interval | [0.70%, 3.27%] |
 | recall (positives with >=1 finding) | 25/28 (89.3%) |
 | false-alarm rate (negatives with >=1 finding) | 40/396 (10.1%) |
 | recall, ignoring EnvAccess-only | 23/28 (82.1%) |
 | false-alarm, ignoring EnvAccess-only | 24/396 (6.1%) |
 | recall, ignoring NewDependency-only | 23/28 (82.1%) |
 | false-alarm, ignoring NewDependency-only | 37/396 (9.3%) |
-| median / p95 ms per diff | 32 / 856 |
+| median / p95 ms per diff | 35 / 866 |
 
 Pairs run: 28 positive, 396 negative. Errors (excluded): none.
 Skipped positives: {'package not on registry': 1}.
@@ -47,14 +48,14 @@ Skipped positives: {'package not on registry': 1}.
 
 - 2x `dynamic_code` import_module(dynamic) (tests/logs/test_deprecated_logs_module.py)
 - 2x `dynamic_code` import_module(dynamic) (tests/test_deprecated_log_module.py)
-- 1x `process_exec` subprocess (_build_hook/pgo.py)
 - 1x `env_access` CHARSET_NORMALIZER_USE_PGO (setup.py)
+- 1x `process_exec` subprocess (_build_hook/pgo.py)
 - 1x `env_access` ARCHFLAGS (_build_hook/pgo.py)
 - 1x `env_access` * (downstream/run_downstream.py)
+- 1x `dynamic_code` compile (tests/test_tzfile.py)
 - 1x `new_dependency` tzdata (PKG-INFO)
-- 1x `network` urllib (tests/resources/update_tzif.py)
-- 1x `env_access` PYTHONTZPATH (src/dateutil/tz/_tzpath.py)
 - 1x `network` requests (tests/resources/update_tzif.py)
+- 1x `env_access` PYTHONTZPATH (src/dateutil/tz/_tzpath.py)
 
 ## Missed positives (3)
 
