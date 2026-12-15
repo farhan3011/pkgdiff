@@ -1,19 +1,19 @@
 # pkgdiff benchmark (pypi)
 
-Generated 2026-12-15 17:17.
+Generated 2026-12-15 17:32.
 
 | metric | value |
 |---|---|
 | **alert-recall** (positives with an `alert` finding) | n/a |
-| **alert-false-alarm** (negatives with an `alert` finding) | 14/779 (1.8%) |
-| alert-false-alarm, 95% Wilson interval | [1.07%, 2.99%] |
+| **alert-false-alarm** (negatives with an `alert` finding) | 5/779 (0.6%) |
+| alert-false-alarm, 95% Wilson interval | [0.27%, 1.49%] |
 | recall (positives with >=1 finding) | n/a |
 | false-alarm rate (negatives with >=1 finding) | 95/779 (12.2%) |
 | recall, ignoring EnvAccess-only | n/a |
 | false-alarm, ignoring EnvAccess-only | 56/779 (7.2%) |
 | recall, ignoring NewDependency-only | n/a |
 | false-alarm, ignoring NewDependency-only | 84/779 (10.8%) |
-| median / p95 ms per diff | 34 / 741 |
+| median / p95 ms per diff | 32 / 553 |
 
 Pairs run: 0 positive, 779 negative. Errors (excluded): {'neg': 10}.
 Skipped positives: none.
@@ -39,15 +39,15 @@ Skipped positives: none.
 ## Top 10 benign findings (number of negative pairs)
 
 - 3x `new_dependency` typing-extensions (PKG-INFO)
-- 2x `dynamic_code` import_module(dynamic) (tests/logs/test_deprecated_logs_module.py)
 - 2x `new_dependency` markupsafe (PKG-INFO)
-- 2x `env_access` OAUTHLIB_INSECURE_TRANSPORT (tests/examples/test_native_spa_pkce_auth0.py)
-- 2x `env_access` AUTH0_PASSWORD (tests/examples/base.py)
-- 2x `env_access` AUTH0_USERNAME (tests/examples/base.py)
 - 2x `network` host:example.com (tests/test_compliance_fixes.py)
-- 2x `process_exec` subprocess (tests/examples/base.py)
-- 2x `env_access` AUTH0_DOMAIN (tests/examples/test_native_spa_pkce_auth0.py)
-- 2x `env_access` AUTH0_PKCE_CLIENT_ID (tests/examples/test_native_spa_pkce_auth0.py)
+- 2x `dynamic_code` import_module(dynamic) (tests/test_deprecated_log_module.py)
+- 2x `new_dependency` pluggy (PKG-INFO)
+- 1x `network` urllib (src/packaging/direct_url.py)
+- 1x `env_access` PYTHON_GIL (tests/test_idna_concurrency.py)
+- 1x `env_access` HYPOTHESIS_PROFILE (tests/test_idna_properties.py)
+- 1x `env_access` CHARSET_NORMALIZER_USE_CYTHON (_build_hook/backend.py)
+- 1x `env_access` CHARSET_NORMALIZER_CYTHON_ABI3 (setup.py)
 
 ## Missed positives (0)
 

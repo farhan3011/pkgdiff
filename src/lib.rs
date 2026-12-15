@@ -106,7 +106,7 @@ fn secret_like(name: &str) -> bool {
 
 /// Alert vs informational. Informational findings are still reported but do not fail CI.
 pub fn is_alert(f: &Finding) -> bool {
-    if f.file.ends_with(".py") && UNSHIPPED.with(|u| u.borrow().contains(&f.file)) {
+    if f.detail.ends_with(UNSHIPPED) {
         return false;
     }
     match f.kind {
@@ -115,6 +115,15 @@ pub fn is_alert(f: &Finding) -> bool {
         Kind::ProvenanceDrop => false,
         Kind::DynamicCode if f.detail.ends_with("(literal)") => false,
         Kind::EnvAccess if !secret_like(&f.detail) => false,
+        // build-only cmdclass overrides are routine for C extensions; install/develop are not
+        Kind::InstallScript
+            if f.file == "setup.py"
+                && BUILD_ONLY
+                    .iter()
+                    .any(|k| f.detail == format!("setup.py cmdclass: {k}")) =>
+        {
+            false
+        }
         Kind::InstallScript if matches!(f.file.as_str(), "package.json" | "setup.py") => true,
         _ => !f.file.to_lowercase().split('/').any(|s| {
             matches!(
@@ -134,16 +143,62 @@ pub fn is_alert(f: &Finding) -> bool {
     }
 }
 
-/// Alert flags for the findings of one diff. Like `is_alert`, but a `ProvenanceDrop` also alerts
-/// when the diff has any other new finding (informational included, but not a plain
-/// NewDependency): two independent weak signals.
+/// Detail suffix of a finding in a `.py` file that an sdist does not install (see `unshipped_py`).
+const UNSHIPPED: &str = " (unshipped)";
+
+/// `setup.py` cmdclass keys that only affect building.
+const BUILD_ONLY: [&str; 8] = [
+    "build_ext",
+    "build_py",
+    "build_clib",
+    "sdist",
+    "bdist_wheel",
+    "egg_info",
+    "test",
+    "build",
+];
+
+/// PyPI findings too common in healthy libraries to alert alone: a new network MODULE import
+/// (not a host) or a non-literal `import_module`/`__import__`, in a shipped `.py` that is not
+/// setup.py; a network import in a package `__init__.py` (import-time code) also still alerts.
+fn weak_py(f: &Finding) -> bool {
+    f.file.ends_with(".py")
+        && f.file != "setup.py"
+        && match f.kind {
+            Kind::Network => !f.detail.starts_with("host:") && !f.file.ends_with("__init__.py"),
+            Kind::DynamicCode => matches!(
+                f.detail.trim_end_matches(UNSHIPPED),
+                "import_module(dynamic)" | "__import__(dynamic)"
+            ),
+            _ => false,
+        }
+}
+
+/// Alert flags for the findings of one diff. Like `is_alert`, but diff-level:
+/// - a `ProvenanceDrop` also alerts when the diff has any other new finding (two independent
+///   weak signals);
+/// - a `weak_py` finding alerts only when the diff also has an alerting literal host, secret
+///   env read, process exec or non-literal eval/exec/compile/marshal.
 pub fn alerts(findings: &[Finding]) -> Vec<bool> {
-    let corroborated = findings
-        .iter()
-        .any(|f| !matches!(f.kind, Kind::NewDependency | Kind::ProvenanceDrop));
+    let corroborated = findings.iter().any(|f| f.kind != Kind::ProvenanceDrop);
+    let strong = findings.iter().any(|f| {
+        is_alert(f)
+            && !weak_py(f)
+            && match f.kind {
+                Kind::Network => f.detail.starts_with("host:"),
+                Kind::EnvAccess | Kind::ProcessExec => true,
+                Kind::DynamicCode => {
+                    !f.detail.ends_with("(literal)") && !f.detail.ends_with("(dynamic)")
+                }
+                _ => false,
+            }
+    });
     findings
         .iter()
-        .map(|f| is_alert(f) || (f.kind == Kind::ProvenanceDrop && corroborated))
+        .map(|f| {
+            (is_alert(f) && (strong || !weak_py(f)))
+                || (f.kind == Kind::ProvenanceDrop && corroborated)
+        })
         .collect()
 }
 
@@ -154,13 +209,6 @@ pub fn findings_json(findings: &[Finding]) -> serde_json::Value {
         j["alert"] = a.into();
     }
     v
-}
-
-thread_local! {
-    /// `.py` files of the last `diff` on this thread that are not shipped (see `unshipped_py`).
-    // ponytail: a side channel because `Finding` has no room for a flag; per-thread, so each
-    // diff must be judged on the thread that ran it (the CLI and tests do).
-    static UNSHIPPED: std::cell::RefCell<HashSet<String>> = std::cell::RefCell::new(HashSet::new());
 }
 
 /// In an sdist (it has a top-level PKG-INFO) the `.py` files that are not installed: those not
@@ -230,13 +278,16 @@ fn diff(old: source::Files, new: source::Files) -> Vec<Finding> {
         .filter(|f| !seen.contains(&(f.kind, f.detail.clone())))
         .collect();
     found.extend(obfuscated(&old, &new));
-    UNSHIPPED.with(|u| *u.borrow_mut() = unshipped_py(&new));
+    let unshipped = unshipped_py(&new);
+    for f in found.iter_mut().filter(|f| unshipped.contains(&f.file)) {
+        f.detail += UNSHIPPED;
+    }
     // the same capability in several files is reported once, preferring an alerting location
     found.sort_by(|a, b| {
         (!is_alert(a), &a.file, a.line, &a.detail).cmp(&(!is_alert(b), &b.file, b.line, &b.detail))
     });
     let mut dup = HashSet::new();
-    found.retain(|f| dup.insert((f.kind, f.detail.clone())));
+    found.retain(|f| dup.insert((f.kind, f.detail.trim_end_matches(UNSHIPPED).to_string())));
     found.sort_by(|a, b| (&a.file, a.line, &a.detail).cmp(&(&b.file, b.line, &b.detail)));
     found
 }
