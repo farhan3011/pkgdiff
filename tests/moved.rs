@@ -1,15 +1,19 @@
 //! A capability that already existed only in non-shipped code (tests, tooling) must still alert
 //! when it newly appears in shipped code. Otherwise an attacker can hide behind the test suite.
 
-use pkgdiff::{alerts, diff_paths, Kind};
+use pkgdiff::{Kind, alerts, diff_paths};
 use std::path::Path;
 
 fn check(case: &str, detail: &str) {
-    let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(case);
+    let d = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(case);
     let f = diff_paths(&d.join("old"), &d.join("new")).unwrap();
     let a = alerts(&f);
     assert!(
-        f.iter().zip(&a).any(|(x, al)| *al && x.kind == Kind::ProcessExec && x.detail.starts_with(detail)),
+        f.iter()
+            .zip(&a)
+            .any(|(x, al)| *al && x.kind == Kind::ProcessExec && x.detail.starts_with(detail)),
         "{f:#?} {a:?}"
     );
 }

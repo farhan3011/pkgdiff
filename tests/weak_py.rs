@@ -4,7 +4,12 @@
 use pkgdiff::{Finding, Kind, alerts};
 
 fn f(kind: Kind, detail: &str, file: &str) -> Finding {
-    Finding { kind, detail: detail.into(), file: file.into(), line: 1 }
+    Finding {
+        kind,
+        detail: detail.into(),
+        file: file.into(),
+        line: 1,
+    }
 }
 
 #[test]
@@ -37,17 +42,37 @@ fn weak_imports_alert_only_when_corroborated() {
 #[test]
 fn install_time_files_keep_weak_findings_alerting() {
     for file in ["setup.py", "pkg/__init__.py"] {
-        assert_eq!(alerts(&[f(Kind::Network, "urllib", file)]), [true], "{file}");
+        assert_eq!(
+            alerts(&[f(Kind::Network, "urllib", file)]),
+            [true],
+            "{file}"
+        );
     }
-    assert_eq!(alerts(&[f(Kind::DynamicCode, "__import__(dynamic)", "setup.py")]), [true]);
-    assert_eq!(alerts(&[f(Kind::DynamicCode, "import_module(dynamic)", "pkg/__init__.py")]), [false]);
+    assert_eq!(
+        alerts(&[f(Kind::DynamicCode, "__import__(dynamic)", "setup.py")]),
+        [true]
+    );
+    assert_eq!(
+        alerts(&[f(
+            Kind::DynamicCode,
+            "import_module(dynamic)",
+            "pkg/__init__.py"
+        )]),
+        [false]
+    );
     // npm module imports are unaffected
     assert_eq!(alerts(&[f(Kind::Network, "https", "lib/a.js")]), [true]);
 }
 
 #[test]
 fn cmdclass_build_keys_are_informational() {
-    let c = |k: &str| f(Kind::InstallScript, &format!("setup.py cmdclass: {k}"), "setup.py");
+    let c = |k: &str| {
+        f(
+            Kind::InstallScript,
+            &format!("setup.py cmdclass: {k}"),
+            "setup.py",
+        )
+    };
     for k in ["build_ext", "build_py", "bdist_wheel", "sdist", "egg_info"] {
         assert_eq!(alerts(&[c(k)]), [false], "{k}");
     }

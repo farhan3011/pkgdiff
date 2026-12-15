@@ -39,6 +39,12 @@ pub enum Kind {
     NotInGit,
     /// npm release metadata lost its CI provenance: attestation or gitHead dropped, or gitHead reused.
     ProvenanceDrop,
+    /// A dependency spec that is a git, URL or file source instead of a registry version.
+    UrlDependency,
+    /// A native binary (`.node`, ELF, Mach-O, PE...) in the package.
+    NativeBinary,
+    /// A console script / entry point (informational).
+    EntryPoint,
 }
 
 /// One capability found at a location.
@@ -110,7 +116,9 @@ pub fn is_alert(f: &Finding) -> bool {
         return false;
     }
     match f.kind {
-        Kind::NewDependency => false,
+        Kind::NewDependency | Kind::EntryPoint => false,
+        // no I/O of its own: any I/O needs a capability we detect separately
+        Kind::DynamicCode if f.detail == "WebAssembly" => false,
         // Alone it costs 0.8..1.9 points of false-alarm; `alerts` promotes it when corroborated.
         Kind::ProvenanceDrop => false,
         Kind::DynamicCode if f.detail.ends_with("(literal)") => false,

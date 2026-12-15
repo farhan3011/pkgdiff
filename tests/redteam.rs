@@ -7,14 +7,21 @@ use std::path::Path;
 
 /// (case, why info-only is acceptable)
 const INFO_OK: &[(&str, &str)] = &[
-    ("redteam_py_entry_points", "a new console script only runs when the user invokes it"),
-    ("redteam_js_wasm_inline", "WebAssembly has no I/O of its own; any I/O needs a capability we detect"),
+    (
+        "redteam_py_entry_points",
+        "a new console script only runs when the user invokes it",
+    ),
+    (
+        "redteam_js_wasm_inline",
+        "WebAssembly has no I/O of its own; any I/O needs a capability we detect",
+    ),
 ];
 
 #[test]
 fn every_redteam_case_is_caught() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let mut cases: Vec<_> = std::fs::read_dir(&root).unwrap()
+    let mut cases: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .filter(|n| n.starts_with("redteam_"))
         .collect();
@@ -25,10 +32,25 @@ fn every_redteam_case_is_caught() {
         let d = root.join(case);
         let f = diff_paths(&d.join("old"), &d.join("new")).unwrap();
         let alerted = alerts(&f).into_iter().any(|a| a);
-        let ok = if INFO_OK.iter().any(|(c, _)| c == case) { !f.is_empty() } else { alerted };
+        let ok = if INFO_OK.iter().any(|(c, _)| c == case) {
+            !f.is_empty()
+        } else {
+            alerted
+        };
         if !ok {
-            failures.push(format!("{case}: {}", f.iter().map(|x| format!("{:?}:{}", x.kind, x.detail)).collect::<Vec<_>>().join(", ")));
+            failures.push(format!(
+                "{case}: {}",
+                f.iter()
+                    .map(|x| format!("{:?}:{}", x.kind, x.detail))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         }
     }
-    assert!(failures.is_empty(), "{} evasions not caught:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} evasions not caught:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
