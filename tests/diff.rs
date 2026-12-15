@@ -178,3 +178,13 @@ fn obfuscation_and_api_hooking() {
     assert!(!has(&f, Kind::Obfuscation, "dist/min.js"), "already-minified file must be silent: {f:#?}");
     assert!(has(&f, Kind::Network, "XMLHttpRequest"), "references count, not just `new`: {f:#?}");
 }
+
+/// A dependency is "young" if it was first published less than 30 days before the release that adds it.
+#[test]
+fn young_dependency_rule() {
+    use pkgdiff::is_young_dep;
+    assert!(is_young_dep("2026-06-10T00:00:00.000Z", "2026-06-17T08:00:00.000Z"));
+    assert!(!is_young_dep("2019-01-01T00:00:00.000Z", "2026-06-17T08:00:00.000Z"));
+    assert!(!is_young_dep("2026-05-01T00:00:00.000Z", "2026-06-17T08:00:00.000Z"));
+    assert!(!is_young_dep("not a date", "2026-06-17T08:00:00.000Z"));
+}
