@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / "target/release/pkgdiff"
+BIN = Path(os.environ.get("PKGDIFF_BIN", ROOT / "target/release/pkgdiff"))
 ECO = "npm"
 DATA = Path.home() / "pkgdiff-samples/npm"
 TOP_PYPI = "https://hugovk.github.io/top-pypi-packages/top-pypi-packages-30-days.min.json"
@@ -77,6 +77,17 @@ def stable(v):
     return re.fullmatch(r"\d+(\.\d+)*" if ECO == "pypi" else r"\d+\.\d+\.\d+", v) is not None
 
 
+def vkey(v):
+    """Numeric tuple ordering (PEP 440-ish for stable releases)."""
+    return tuple(int(x) for x in v.split("."))
+
+
+def predecessor(v, times, exclude=()):
+    """Highest stable version semver-LOWER than v (backports must not look like downgrades)."""
+    lower = [u for u in times if stable(u) and u not in exclude and vkey(u) < vkey(v)]
+    return max(lower, key=vkey, default=None)
+
+
 def py_file(files):
     """sdist, else first wheel, of a PyPI release's file list."""
     return next((f for f in files if f["packagetype"] == "sdist"), files[0])
@@ -95,11 +106,9 @@ def positive_pair(p, mal_versions):
     if doc is None:
         return None, "package not on registry"
     times = timed_versions(doc)
-    cutoff = times.get(p["ver"]) or p["date"]
-    cands = [(t, v) for v, t in times.items() if t < cutoff and stable(v) and v not in mal_versions[p["name"]]]
-    if not cands:
+    old = predecessor(p["ver"], times, mal_versions[p["name"]]) if stable(p["ver"]) else None
+    if old is None:
         return None, "no clean predecessor"
-    old = max(cands)[1]
     return dict(label="pos", name=p["name"], old=old, new=p["ver"], date=p["date"],
                 at=times.get(p["ver"]) or p["date"] + "T00:00:00Z",
                 old_url=version_url(doc, old),
@@ -129,9 +138,10 @@ def negative_pairs(name, k):
     if doc is None:
         return []
     times = timed_versions(doc)
-    vs = sorted((t, v) for v, t in times.items() if stable(v))[-(k + 1):]
-    return [dict(label="neg", name=name, old=a[1], new=b[1], date=None, at=times[b[1]],
-                 old_url=version_url(doc, a[1]), new_url=version_url(doc, b[1])) for a, b in zip(vs, vs[1:])]
+    newest = [v for _, v in sorted((t, v) for v, t in times.items() if stable(v))[-k:]]
+    pairs = [(predecessor(v, times), v) for v in newest]
+    return [dict(label="neg", name=name, old=o, new=v, date=None, at=times[v],
+                 old_url=version_url(doc, o), new_url=version_url(doc, v)) for o, v in pairs if o]
 
 
 def tgz_path(name, ver, url=""):
@@ -158,7 +168,7 @@ def run_pair(pair):
         return rec
     t = time.perf_counter()
     try:
-        r = subprocess.run([str(BIN), "--json", "--eco", ECO, "--at", pair["at"], str(pair["old_file"]), str(pair["new_file"])],
+        r = subprocess.run([str(BIN), "--json", "--eco", ECO, "--at", pair["at"], "--name", pair["name"], str(pair["old_file"]), str(pair["new_file"])],
                            capture_output=True, text=True, timeout=120,
                            env={**os.environ, "PKGDIFF_CACHE": str(DATA.parent / "cache")})
         rec["status"] = r.returncode
@@ -185,11 +195,10 @@ def summarize(recs, skips):
     hit = lambda r: bool(r["findings"])
     hit2 = lambda r: any(f["kind"] != "env_access" for f in r["findings"])
     L = [f"# pkgdiff benchmark ({ECO})", "", f"Generated {datetime.now():%Y-%m-%d %H:%M}.", ""]
-    in_tests = lambda f: bool({"tests", "test", "testing"} & set(f["file"].split("/")[:-1]))
-    alert = lambda r: any(f["kind"] != "new_dependency" and not in_tests(f) for f in r["findings"])
+    alert = lambda r: any(f["alert"] for f in r["findings"])
     L += ["| metric | value |", "|---|---|",
-          f"| **alert-recall** (positives with a non-NewDependency finding outside tests/) | {pct(sum(map(alert, pos)), len(pos))} |",
-          f"| **alert-false-alarm** (negatives with a non-NewDependency finding outside tests/) | {pct(sum(map(alert, neg)), len(neg))} |",
+          f"| **alert-recall** (positives with an `alert` finding) | {pct(sum(map(alert, pos)), len(pos))} |",
+          f"| **alert-false-alarm** (negatives with an `alert` finding) | {pct(sum(map(alert, neg)), len(neg))} |",
           f"| recall (positives with >=1 finding) | {pct(sum(map(hit, pos)), len(pos))} |",
           f"| false-alarm rate (negatives with >=1 finding) | {pct(sum(map(hit, neg)), len(neg))} |",
           f"| recall, ignoring EnvAccess-only | {pct(sum(map(hit2, pos)), len(pos))} |",
