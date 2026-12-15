@@ -1,19 +1,19 @@
 # pkgdiff benchmark (npm)
 
-Generated 2026-12-15 23:06.
+Generated 2026-12-15 23:11.
 
 | metric | value |
 |---|---|
 | **alert-recall** (positives with an `alert` finding) | 136/136 (100.0%) |
-| **alert-false-alarm** (negatives with an `alert` finding) | 25/583 (4.3%) |
-| alert-false-alarm, 95% Wilson interval | [2.92%, 6.25%] |
+| **alert-false-alarm** (negatives with an `alert` finding) | 6/583 (1.0%) |
+| alert-false-alarm, 95% Wilson interval | [0.47%, 2.23%] |
 | recall (positives with >=1 finding) | 136/136 (100.0%) |
-| false-alarm rate (negatives with >=1 finding) | 67/583 (11.5%) |
+| false-alarm rate (negatives with >=1 finding) | 62/583 (10.6%) |
 | recall, ignoring EnvAccess-only | 136/136 (100.0%) |
-| false-alarm, ignoring EnvAccess-only | 62/583 (10.6%) |
+| false-alarm, ignoring EnvAccess-only | 57/583 (9.8%) |
 | recall, ignoring NewDependency-only | 136/136 (100.0%) |
-| false-alarm, ignoring NewDependency-only | 42/583 (7.2%) |
-| median / p95 ms per diff | 7 / 435 |
+| false-alarm, ignoring NewDependency-only | 37/583 (6.3%) |
+| median / p95 ms per diff | 10 / 265 |
 
 Pairs run: 136 positive, 583 negative. Errors (excluded): none.
 Skipped positives: {'package not on registry': 6, 'no clean predecessor': 8}.
@@ -22,10 +22,10 @@ Skipped positives: {'package not on registry': 6, 'no clean predecessor': 8}.
 
 | kind | positives | negatives |
 |---|---|---|
-| dynamic_code | 96/136 (70.6%) | 4/583 (0.7%) |
+| dynamic_code | 97/136 (71.3%) | 3/583 (0.5%) |
 | env_access | 109/136 (80.1%) | 5/583 (0.9%) |
 | install_script | 107/136 (78.7%) | 16/583 (2.7%) |
-| native_binary | 1/136 (0.7%) | 4/583 (0.7%) |
+| native_binary | 1/136 (0.7%) | 0/583 (0.0%) |
 | network | 109/136 (80.1%) | 1/583 (0.2%) |
 | new_dependency | 34/136 (25.0%) | 27/583 (4.6%) |
 | obfuscation | 4/136 (2.9%) | 1/583 (0.2%) |

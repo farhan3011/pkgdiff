@@ -1,19 +1,19 @@
 # pkgdiff benchmark (npm)
 
-Generated 2026-12-15 23:05.
+Generated 2026-12-15 23:10.
 
 | metric | value |
 |---|---|
 | **alert-recall** (positives with an `alert` finding) | 142/143 (99.3%) |
-| **alert-false-alarm** (negatives with an `alert` finding) | 13/395 (3.3%) |
-| alert-false-alarm, 95% Wilson interval | [1.93%, 5.55%] |
+| **alert-false-alarm** (negatives with an `alert` finding) | 3/395 (0.8%) |
+| alert-false-alarm, 95% Wilson interval | [0.26%, 2.21%] |
 | recall (positives with >=1 finding) | 143/143 (100.0%) |
-| false-alarm rate (negatives with >=1 finding) | 33/395 (8.4%) |
+| false-alarm rate (negatives with >=1 finding) | 32/395 (8.1%) |
 | recall, ignoring EnvAccess-only | 143/143 (100.0%) |
-| false-alarm, ignoring EnvAccess-only | 31/395 (7.8%) |
+| false-alarm, ignoring EnvAccess-only | 30/395 (7.6%) |
 | recall, ignoring NewDependency-only | 143/143 (100.0%) |
-| false-alarm, ignoring NewDependency-only | 18/395 (4.6%) |
-| median / p95 ms per diff | 8 / 419 |
+| false-alarm, ignoring NewDependency-only | 17/395 (4.3%) |
+| median / p95 ms per diff | 10 / 258 |
 
 Pairs run: 143 positive, 395 negative. Errors (excluded): none.
 Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
@@ -22,7 +22,7 @@ Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
 
 | kind | positives | negatives |
 |---|---|---|
-| dynamic_code | 108/143 (75.5%) | 3/395 (0.8%) |
+| dynamic_code | 110/143 (76.9%) | 1/395 (0.3%) |
 | env_access | 123/143 (86.0%) | 3/395 (0.8%) |
 | install_script | 120/143 (83.9%) | 9/395 (2.3%) |
 | native_binary | 3/143 (2.1%) | 0/395 (0.0%) |
@@ -59,9 +59,9 @@ Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
 - 1x `install_script` prepare: tshy (package.json)
 - 1x `new_dependency` minimatch (package.json)
 - 1x `new_dependency` unicorn-magic (package.json)
-- 1x `new_dependency` @typescript/typescript-win32-arm64 (package.json)
-- 1x `new_dependency` @typescript/typescript-aix-ppc64 (package.json)
 - 1x `new_dependency` @typescript/typescript-linux-mips64el (package.json)
+- 1x `new_dependency` @typescript/typescript-netbsd-x64 (package.json)
+- 1x `new_dependency` @typescript/typescript-linux-s390x (package.json)
 
 ## Missed positives (0)
 

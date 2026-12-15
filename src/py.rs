@@ -63,6 +63,8 @@ struct Cx {
     /// modules imported with `*`
     star: Vec<String>,
     consts: HashMap<String, String>,
+    /// names bound to a call into ctypes/cffi (`libc = ctypes.CDLL(None)`)
+    native: std::collections::HashSet<String>,
 }
 
 impl Cx {
@@ -160,6 +162,14 @@ impl<'a> Visitor<'a> for Pre {
                 for t in &a.targets {
                     if let Expr::Name(n) = t {
                         *self.count.entry(n.id.as_str().into()).or_default() += 1;
+                        if let Expr::Call(c) = &*a.value
+                            && self
+                                .cx
+                                .resolve(&c.func)
+                                .is_some_and(|f| f.starts_with("ctypes") || f.starts_with("cffi"))
+                        {
+                            self.cx.native.insert(n.id.as_str().into());
+                        }
                         if let Some(v) = self.cx.fold(&a.value) {
                             self.cx.consts.insert(n.id.as_str().into(), v);
                         }
@@ -273,18 +283,6 @@ impl V<'_> {
             "pickle.loads" | "pickle.load" | "pickle.Unpickler" | "cPickle.loads"
             | "cPickle.load" => self.add(Kind::DynamicCode, "pickle", at),
             "shelve.open" => self.add(Kind::DynamicCode, "shelve", at),
-            "ctypes.CDLL" | "ctypes.PyDLL" | "ctypes.cdll.LoadLibrary" | "cdll.LoadLibrary"
-                if first.is_none_or(|a| {
-                    matches!(a, Expr::NoneLiteral(_))
-                        || self.cx.fold(a).is_some_and(|l| {
-                            ["libc", "msvcrt", "libSystem"]
-                                .iter()
-                                .any(|k| l.contains(k))
-                        })
-                }) =>
-            {
-                self.add(Kind::ProcessExec, "ctypes", at)
-            }
             "__import__" | "importlib.import_module" | "import_module" => {
                 if let Some(m) = &lit_first {
                     self.module(m, at);
@@ -358,10 +356,13 @@ impl V<'_> {
         match e {
             Expr::Call(c) => self.native_root(&c.func),
             Expr::Attribute(a) => self.native_root(&a.value),
-            Expr::Name(_) => self
-                .cx
-                .resolve(e)
-                .is_some_and(|n| n.starts_with("ctypes") || n.starts_with("cffi")),
+            Expr::Name(n) => {
+                self.cx.native.contains(n.id.as_str())
+                    || self
+                        .cx
+                        .resolve(e)
+                        .is_some_and(|n| n.starts_with("ctypes") || n.starts_with("cffi"))
+            }
             _ => false,
         }
     }
