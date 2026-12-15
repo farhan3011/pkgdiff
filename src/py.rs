@@ -256,7 +256,6 @@ impl V<'_> {
             "socket" | "requests" | "httpx" | "aiohttp" | "urllib3" | "ftplib" | "smtplib"
             | "websocket" | "websockets" => (Kind::Network, top),
             "subprocess" | "pty" => (Kind::ProcessExec, top),
-            "ctypes" | "cffi" => (Kind::ProcessExec, top),
             _ => return,
         };
         self.add(kind, detail, offset);
@@ -274,6 +273,18 @@ impl V<'_> {
             "pickle.loads" | "pickle.load" | "pickle.Unpickler" | "cPickle.loads"
             | "cPickle.load" => self.add(Kind::DynamicCode, "pickle", at),
             "shelve.open" => self.add(Kind::DynamicCode, "shelve", at),
+            "ctypes.CDLL" | "ctypes.PyDLL" | "ctypes.cdll.LoadLibrary" | "cdll.LoadLibrary"
+                if first.is_none_or(|a| {
+                    matches!(a, Expr::NoneLiteral(_))
+                        || self.cx.fold(a).is_some_and(|l| {
+                            ["libc", "msvcrt", "libSystem"]
+                                .iter()
+                                .any(|k| l.contains(k))
+                        })
+                }) =>
+            {
+                self.add(Kind::ProcessExec, "ctypes", at)
+            }
             "__import__" | "importlib.import_module" | "import_module" => {
                 if let Some(m) = &lit_first {
                     self.module(m, at);
@@ -341,6 +352,21 @@ impl V<'_> {
     }
 }
 
+impl V<'_> {
+    /// An expression rooted in `ctypes`/`cffi` (e.g. `ctypes.CDLL(None)`).
+    fn native_root(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Call(c) => self.native_root(&c.func),
+            Expr::Attribute(a) => self.native_root(&a.value),
+            Expr::Name(_) => self
+                .cx
+                .resolve(e)
+                .is_some_and(|n| n.starts_with("ctypes") || n.starts_with("cffi")),
+            _ => false,
+        }
+    }
+}
+
 impl<'a> Visitor<'a> for V<'_> {
     fn visit_stmt(&mut self, s: &'a Stmt) {
         match s {
@@ -391,6 +417,12 @@ impl<'a> Visitor<'a> for V<'_> {
                 self.add(Kind::EnvAccess, &key, at);
                 self.visit_expr(&s.slice);
                 return;
+            }
+            Expr::Attribute(a)
+                if matches!(a.attr.as_str(), "system" | "popen" | "execv" | "execve")
+                    && self.native_root(&a.value) =>
+            {
+                self.add(Kind::ProcessExec, "ctypes", at);
             }
             Expr::Attribute(_) | Expr::Name(_)
                 if self.cx.resolve(e).as_deref() == Some("os.environ") =>

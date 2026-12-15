@@ -132,9 +132,48 @@ pub fn is_alert(f: &Finding) -> bool {
         {
             false
         }
+        // prepare/prepack are routine build steps (tsc, husky, npmignore): alert only if they run code
+        Kind::InstallScript if f.file == "package.json" && build_hook(&f.detail).is_some() => {
+            build_hook(&f.detail).is_some_and(runs_code)
+        }
         Kind::InstallScript if matches!(f.file.as_str(), "package.json" | "setup.py") => true,
         _ => shipped_path(&f.file),
     }
+}
+
+/// The command of a `prepare`-family script finding (`name: cmd`).
+fn build_hook(detail: &str) -> Option<&str> {
+    let (n, cmd) = detail.split_once(": ")?;
+    matches!(n, "prepare" | "prepack" | "preprepare" | "postprepare").then_some(cmd)
+}
+
+/// A shell command that starts an interpreter, downloader or local script.
+fn runs_code(cmd: &str) -> bool {
+    cmd.split(['&', '|', ';']).any(|seg| {
+        let w = seg
+            .split_whitespace()
+            .find(|w| !w.contains('='))
+            .unwrap_or("");
+        matches!(
+            w,
+            "node"
+                | "sh"
+                | "bash"
+                | "zsh"
+                | "curl"
+                | "wget"
+                | "python"
+                | "python3"
+                | "perl"
+                | "ruby"
+                | "pwsh"
+                | "powershell"
+                | "deno"
+                | "bun"
+                | "eval"
+        ) || w.starts_with(['.', '/'])
+            || w.ends_with(".sh")
+    })
 }
 
 /// False for test, docs, example, benchmark and CI paths.

@@ -13,9 +13,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 /// Extract every capability finding from a package.
 pub fn extract(files: &Files) -> Vec<Finding> {
     let mut out = Vec::new();
+    // wheels and sdists legitimately ship .so/.pyd: native binaries are only a signal in npm
+    let npm = files.iter().any(|(p, _)| p == "package.json");
     for (path, bytes) in files {
         let text = String::from_utf8_lossy(bytes);
-        package_level(path, bytes, &mut out);
+        package_level(path, bytes, npm, &mut out);
         if path == "package.json" {
             install_scripts(&text, &mut out);
         } else if path == "PKG-INFO"
@@ -149,7 +151,7 @@ fn url_spec(s: &str) -> bool {
 }
 
 /// Findings that depend only on a file's path or bytes.
-fn package_level(path: &str, bytes: &[u8], out: &mut Vec<Finding>) {
+fn package_level(path: &str, bytes: &[u8], npm: bool, out: &mut Vec<Finding>) {
     let mut add = |kind, detail: String| {
         out.push(Finding {
             kind,
@@ -175,8 +177,12 @@ fn package_level(path: &str, bytes: &[u8], out: &mut Vec<Finding>) {
         || bytes.starts_with(&[0xfe, 0xed, 0xfa, 0xce])
         || bytes.starts_with(&[0xfe, 0xed, 0xfa, 0xcf])
         || (bytes.starts_with(b"MZ") && matches!(ext, "exe" | "dll" | "node"));
-    if ext == "node" || magic {
-        add(Kind::NativeBinary, path.into());
+    if npm && (ext == "node" || magic) {
+        // version digits masked: prebuilt `x-1.2.3.node` renamed per release is not new
+        add(
+            Kind::NativeBinary,
+            path.replace(|c: char| c.is_ascii_digit(), "#"),
+        );
     }
 }
 
@@ -339,7 +345,16 @@ impl Cx {
     /// Likely a callable (so `setTimeout(f)` is not string-eval).
     fn function_ish(&self, e: &Expression) -> bool {
         match strip(e) {
-            Expression::Identifier(i) => self.funcs.contains(i.name.as_str()),
+            Expression::Identifier(i) => {
+                let n = i.name.to_lowercase();
+                self.funcs.contains(i.name.as_str())
+                    || [
+                        "cb", "fn", "func", "callback", "handler", "listener", "task", "done",
+                        "tick", "timer", "resolve", "reject", "next", "f",
+                    ]
+                    .iter()
+                    .any(|k| n == *k || n.ends_with(k) && n.len() > k.len() + 2)
+            }
             Expression::ArrowFunctionExpression(_)
             | Expression::FunctionExpression(_)
             | Expression::CallExpression(_)
