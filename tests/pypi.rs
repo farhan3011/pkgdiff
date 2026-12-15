@@ -1,11 +1,14 @@
 //! PyPI spec. Fixtures are harmless fake malware: parsed, never run or installed.
 //! Same package-level (kind, detail) semantics as npm.
 
-use pkgdiff::{diff_paths, Finding, Kind};
+use pkgdiff::{Finding, Kind, diff_paths};
 use std::path::{Path, PathBuf};
 
 fn fx(case: &str, side: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(case).join(side)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(case)
+        .join(side)
 }
 
 fn run(case: &str) -> Vec<Finding> {
@@ -20,13 +23,22 @@ fn has(f: &[Finding], kind: Kind, detail: &str) -> bool {
 #[test]
 fn py_setup_exfil() {
     let f = run("py_setup_exfil");
-    assert!(has(&f, Kind::InstallScript, "setup.py cmdclass: install"), "{f:#?}");
+    assert!(
+        has(&f, Kind::InstallScript, "setup.py cmdclass: install"),
+        "{f:#?}"
+    );
     assert!(has(&f, Kind::Network, "urllib"), "{f:#?}");
     assert!(has(&f, Kind::Network, "host:exfil.invalid"), "{f:#?}");
     assert!(has(&f, Kind::ProcessExec, "subprocess"), "{f:#?}");
     assert!(has(&f, Kind::EnvAccess, "AWS_SECRET_ACCESS_KEY"), "{f:#?}");
-    assert!(has(&f, Kind::NewDependency, "totally-legit-helper"), "{f:#?}");
-    assert!(!has(&f, Kind::NewDependency, "requests"), "version bump is not new: {f:#?}");
+    assert!(
+        has(&f, Kind::NewDependency, "totally-legit-helper"),
+        "{f:#?}"
+    );
+    assert!(
+        !has(&f, Kind::NewDependency, "requests"),
+        "version bump is not new: {f:#?}"
+    );
     let env = f.iter().find(|x| x.kind == Kind::EnvAccess).unwrap();
     assert_eq!((env.file.as_str(), env.line), ("setup.py", 11));
 }
@@ -38,7 +50,10 @@ fn py_exec_b64_and_pth() {
     assert!(has(&f, Kind::DynamicCode, "__import__(dynamic)"), "{f:#?}");
     assert!(has(&f, Kind::ProcessExec, "os.system"), "{f:#?}");
     // .pth files run at interpreter startup: an install-time hook.
-    assert!(has(&f, Kind::InstallScript, "pth: demo_b64_init.pth"), "{f:#?}");
+    assert!(
+        has(&f, Kind::InstallScript, "pth: demo_b64_init.pth"),
+        "{f:#?}"
+    );
 }
 
 #[test]
@@ -58,7 +73,10 @@ fn wheel_and_sdist_inputs() {
 
     let sdist = dir.join("demo_py-1.0.1.tar.gz");
     {
-        let gz = flate2::write::GzEncoder::new(std::fs::File::create(&sdist).unwrap(), flate2::Compression::fast());
+        let gz = flate2::write::GzEncoder::new(
+            std::fs::File::create(&sdist).unwrap(),
+            flate2::Compression::fast(),
+        );
         let mut t = tar::Builder::new(gz);
         t.append_dir_all("demo_py-1.0.1", &new).unwrap();
         t.into_inner().unwrap().finish().unwrap();
@@ -73,11 +91,15 @@ fn wheel_and_sdist_inputs() {
         let o = zip::write::SimpleFileOptions::default();
         let src = fx("py_exec_b64", "new");
         z.start_file("demo_b64/__init__.py", o).unwrap();
-        z.write_all(&std::fs::read(src.join("demo_b64/__init__.py")).unwrap()).unwrap();
+        z.write_all(&std::fs::read(src.join("demo_b64/__init__.py")).unwrap())
+            .unwrap();
         z.start_file("demo_b64_init.pth", o).unwrap();
-        z.write_all(&std::fs::read(src.join("demo_b64_init.pth")).unwrap()).unwrap();
-        z.start_file("demo_b64-2.0.1.dist-info/METADATA", o).unwrap();
-        z.write_all(&std::fs::read(src.join("PKG-INFO")).unwrap()).unwrap();
+        z.write_all(&std::fs::read(src.join("demo_b64_init.pth")).unwrap())
+            .unwrap();
+        z.start_file("demo_b64-2.0.1.dist-info/METADATA", o)
+            .unwrap();
+        z.write_all(&std::fs::read(src.join("PKG-INFO")).unwrap())
+            .unwrap();
         z.finish().unwrap();
     }
     let from_whl = diff_paths(&fx("py_exec_b64", "old"), &whl).unwrap();

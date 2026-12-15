@@ -16,8 +16,30 @@ pub fn extract(files: &Files) -> Vec<Finding> {
         let text = String::from_utf8_lossy(bytes);
         if path == "package.json" {
             install_scripts(&text, &mut out);
-        } else if matches!(path.rsplit('.').next(), Some("js" | "cjs" | "mjs")) {
-            let r = catch_unwind(AssertUnwindSafe(|| js(path, &text)));
+        } else if path == "PKG-INFO"
+            || (path.ends_with(".dist-info/METADATA") && path.matches('/').count() == 1)
+        {
+            out.extend(crate::py::metadata_deps(path, &text));
+        } else if path.ends_with(".egg-info/requires.txt") && path.matches('/').count() == 1 {
+            out.extend(crate::py::requires_txt_deps(path, &text));
+        } else if path == "pyproject.toml" {
+            out.extend(crate::py::pyproject_deps(path, &text));
+        } else if path.ends_with(".pth") {
+            out.push(Finding {
+                kind: Kind::InstallScript,
+                detail: format!("pth: {path}"),
+                file: path.clone(),
+                line: 1,
+            });
+        } else if matches!(path.rsplit('.').next(), Some("js" | "cjs" | "mjs" | "py")) {
+            let is_py = path.ends_with(".py");
+            let r = catch_unwind(AssertUnwindSafe(|| {
+                if is_py {
+                    crate::py::extract(path, &text)
+                } else {
+                    js(path, &text)
+                }
+            }));
             match r {
                 Ok(Some(f)) => out.extend(f),
                 _ => {
@@ -144,7 +166,7 @@ fn is_net_call(callee: &Expression) -> bool {
 }
 
 /// Hostname of an absolute `scheme://host[:port]/...` URL.
-fn url_host(u: &str) -> Option<String> {
+pub(crate) fn url_host(u: &str) -> Option<String> {
     let rest = u.split_once("://")?.1;
     let auth = rest.split(['/', '?', '#']).next()?;
     let host = auth.rsplit('@').next()?.split(':').next()?;

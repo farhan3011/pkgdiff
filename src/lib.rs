@@ -2,6 +2,7 @@
 //! Package code is only parsed, never installed or executed.
 
 mod caps;
+mod py;
 mod source;
 
 use anyhow::{Context, Result};
@@ -78,7 +79,7 @@ fn obfuscated(old: &source::Files, new: &source::Files) -> Vec<Finding> {
     };
     let mut out = Vec::new();
     for (path, nb) in new {
-        if !matches!(path.rsplit('.').next(), Some("js" | "cjs" | "mjs")) {
+        if !matches!(path.rsplit('.').next(), Some("js" | "cjs" | "mjs" | "py")) {
             continue;
         }
         let Some((_, ob)) = old.iter().find(|(p, _)| p == path) else {
@@ -116,6 +117,53 @@ fn fetch_tarball(name: &str, ver: &str) -> Result<source::Files> {
     source::unpack(bytes.as_slice())
 }
 
+/// Package registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Eco {
+    Npm,
+    Pypi,
+}
+
+fn get_json(url: String) -> Result<serde_json::Value> {
+    let doc = ureq::get(url).call()?.body_mut().read_to_string()?;
+    Ok(serde_json::from_str(&doc)?)
+}
+
+/// The sdist (else first wheel) of a PyPI release: (its JSON entry).
+fn pypi_file(name: &str, ver: &str) -> Result<serde_json::Value> {
+    let meta = get_json(format!("https://pypi.org/pypi/{name}/{ver}/json"))
+        .with_context(|| format!("registry lookup for {name}=={ver}"))?;
+    let urls = meta["urls"].as_array().context("no urls")?;
+    urls.iter()
+        .find(|u| u["packagetype"] == "sdist")
+        .or_else(|| urls.first())
+        .cloned()
+        .context("release has no files")
+}
+
+fn fetch_pypi(name: &str, ver: &str) -> Result<source::Files> {
+    let f = pypi_file(name, ver)?;
+    let bytes = ureq::get(f["url"].as_str().context("no url")?)
+        .call()?
+        .body_mut()
+        .with_config()
+        .limit(256 << 20)
+        .read_to_vec()?;
+    if f["filename"]
+        .as_str()
+        .is_some_and(|n| n.ends_with(".whl") || n.ends_with(".zip"))
+    {
+        source::unzip(std::io::Cursor::new(bytes))
+    } else {
+        source::unpack(bytes.as_slice())
+    }
+}
+
+/// Download both versions from PyPI (sdist preferred) and compare them in memory.
+pub fn diff_pypi(name: &str, old_ver: &str, new_ver: &str) -> Result<Vec<Finding>> {
+    Ok(diff(fetch_pypi(name, old_ver)?, fetch_pypi(name, new_ver)?))
+}
+
 /// Download both versions from the npm registry and compare them (in memory, no caching).
 pub fn diff_npm(name: &str, old_ver: &str, new_ver: &str) -> Result<Vec<Finding>> {
     Ok(diff(
@@ -137,24 +185,34 @@ pub fn is_young_dep(created: &str, at: &str) -> bool {
 
 /// First-publish time of an npm package, cached in `$PKGDIFF_CACHE` if set. Failures are
 /// never treated as evidence (deleted malicious packages would leak future knowledge).
-fn created_time(name: &str) -> Result<String> {
+fn created_time(eco: Eco, name: &str) -> Result<String> {
+    let prefix = if eco == Eco::Pypi { "pypi__" } else { "" };
     let cache = std::env::var_os("PKGDIFF_CACHE")
-        .map(|d| std::path::Path::new(&d).join(name.replace('/', "__")));
+        .map(|d| std::path::Path::new(&d).join(format!("{prefix}{}", name.replace('/', "__"))));
     if let Some(c) = cache.as_ref().and_then(|c| std::fs::read_to_string(c).ok()) {
         return Ok(c);
     }
-    let doc = ureq::get(format!(
-        "https://registry.npmjs.org/{}",
-        name.replace('/', "%2f")
-    ))
-    .call()?
-    .body_mut()
-    .read_to_string()?;
-    let v: serde_json::Value = serde_json::from_str(&doc)?;
-    let created = v["time"]["created"]
-        .as_str()
-        .context("no time.created")?
-        .to_string();
+    let created = if eco == Eco::Pypi {
+        let v = get_json(format!("https://pypi.org/pypi/{name}/json"))?;
+        let t = v["releases"]
+            .as_object()
+            .context("no releases")?
+            .values()
+            .flat_map(|r| r.as_array().into_iter().flatten())
+            .filter_map(|f| f["upload_time_iso_8601"].as_str())
+            .min() // RFC 3339 UTC strings sort chronologically
+            .context("no uploads")?;
+        t.to_string()
+    } else {
+        let v = get_json(format!(
+            "https://registry.npmjs.org/{}",
+            name.replace('/', "%2f")
+        ))?;
+        v["time"]["created"]
+            .as_str()
+            .context("no time.created")?
+            .to_string()
+    };
     if let Some(c) = cache {
         std::fs::create_dir_all(c.parent().unwrap()).ok();
         std::fs::write(c, &created).ok();
@@ -164,10 +222,10 @@ fn created_time(name: &str) -> Result<String> {
 
 /// Network step: add a `YoungDependency` finding for each `NewDependency` first published
 /// less than 30 days before `at` (RFC 3339 release time). Lookup failures only print a note.
-pub fn enrich_deps(findings: &mut Vec<Finding>, at: &str) {
+pub fn enrich_deps(findings: &mut Vec<Finding>, at: &str, eco: Eco) {
     let mut young = Vec::new();
     for f in findings.iter().filter(|f| f.kind == Kind::NewDependency) {
-        match created_time(&f.detail) {
+        match created_time(eco, &f.detail) {
             Ok(c) if is_young_dep(&c, at) => young.push(Finding {
                 kind: Kind::YoungDependency,
                 ..f.clone()
@@ -180,16 +238,18 @@ pub fn enrich_deps(findings: &mut Vec<Finding>, at: &str) {
     findings.sort_by(|a, b| (&a.file, a.line, &a.detail).cmp(&(&b.file, b.line, &b.detail)));
 }
 
-/// Registry publish time of `name@ver` (RFC 3339).
-pub fn release_time(name: &str, ver: &str) -> Result<String> {
-    let doc = ureq::get(format!(
+/// Registry publish time of `name@ver` (RFC 3339). For PyPI, the upload time of the diffed file.
+pub fn release_time(eco: Eco, name: &str, ver: &str) -> Result<String> {
+    if eco == Eco::Pypi {
+        return Ok(pypi_file(name, ver)?["upload_time_iso_8601"]
+            .as_str()
+            .context("file has no upload time")?
+            .to_string());
+    }
+    let v = get_json(format!(
         "https://registry.npmjs.org/{}",
         name.replace('/', "%2f")
-    ))
-    .call()?
-    .body_mut()
-    .read_to_string()?;
-    let v: serde_json::Value = serde_json::from_str(&doc)?;
+    ))?;
     Ok(v["time"][ver]
         .as_str()
         .context("version has no publish time")?

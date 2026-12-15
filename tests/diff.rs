@@ -4,11 +4,14 @@
 //! A finding is reported only if (kind, detail) is absent from the old version.
 //! Line numbers / file moves alone never produce findings.
 
-use pkgdiff::{diff_paths, Finding, Kind};
+use pkgdiff::{Finding, Kind, diff_paths};
 use std::path::{Path, PathBuf};
 
 fn fx(case: &str, side: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(case).join(side)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(case)
+        .join(side)
 }
 
 fn run(case: &str) -> Vec<Finding> {
@@ -22,7 +25,10 @@ fn has(f: &[Finding], kind: Kind, detail: &str) -> bool {
 #[test]
 fn postinstall_exfil() {
     let f = run("postinstall_exfil");
-    assert!(has(&f, Kind::InstallScript, "postinstall: node setup.js"), "{f:#?}");
+    assert!(
+        has(&f, Kind::InstallScript, "postinstall: node setup.js"),
+        "{f:#?}"
+    );
     assert!(has(&f, Kind::Network, "https"), "{f:#?}");
     assert!(has(&f, Kind::EnvAccess, "NPM_TOKEN"), "{f:#?}");
     // non-install scripts are not install hooks
@@ -44,7 +50,10 @@ fn eval_base64() {
 #[test]
 fn child_process_esm_import() {
     let f = run("child_process");
-    assert!(has(&f, Kind::ProcessExec, "child_process"), "node: prefix must normalise: {f:#?}");
+    assert!(
+        has(&f, Kind::ProcessExec, "child_process"),
+        "node: prefix must normalise: {f:#?}"
+    );
 }
 
 #[test]
@@ -77,7 +86,8 @@ fn tgz_input_matches_dir() {
             flate2::Compression::fast(),
         );
         let mut t = tar::Builder::new(gz);
-        t.append_dir_all("package", fx("postinstall_exfil", "new")).unwrap();
+        t.append_dir_all("package", fx("postinstall_exfil", "new"))
+            .unwrap();
         t.into_inner().unwrap().finish().unwrap();
     }
     let from_tgz = diff_paths(&fx("postinstall_exfil", "old"), &tgz).unwrap();
@@ -92,7 +102,11 @@ fn no_subprocess_in_src() {
     for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
         let p = entry.unwrap().path();
         let src = std::fs::read_to_string(&p).unwrap_or_default();
-        assert!(!src.contains("process::Command"), "{} spawns a process", p.display());
+        assert!(
+            !src.contains("process::Command"),
+            "{} spawns a process",
+            p.display()
+        );
     }
 }
 
@@ -121,7 +135,11 @@ fn non_literal_require_is_dynamic_code() {
 fn new_unparseable_file_is_reported() {
     let f = run("broken_js");
     assert!(has(&f, Kind::Unparseable, "garbage.js"), "{f:#?}");
-    assert!(!f.iter().any(|x| x.kind == Kind::Unparseable && x.file == "index.js"), "{f:#?}");
+    assert!(
+        !f.iter()
+            .any(|x| x.kind == Kind::Unparseable && x.file == "index.js"),
+        "{f:#?}"
+    );
 }
 
 /// DataDog dataset layout: password "infected", package nested as `tmp/<rand>/<name>/package/...`
@@ -138,10 +156,13 @@ fn encrypted_dataset_zip_matches_dir() {
         let opts = zip::write::SimpleFileOptions::default().with_deprecated_encryption(b"infected");
         let root = fx("postinstall_exfil", "new");
         for name in ["package.json", "index.js", "setup.js"] {
-            z.start_file(format!("tmp/tmpabc/demo-lib/package/{name}"), opts).unwrap();
-            z.write_all(&std::fs::read(root.join(name)).unwrap()).unwrap();
+            z.start_file(format!("tmp/tmpabc/demo-lib/package/{name}"), opts)
+                .unwrap();
+            z.write_all(&std::fs::read(root.join(name)).unwrap())
+                .unwrap();
         }
-        z.start_file("tmp/tmpabc/demo-lib/package_info-demo-lib-1.0.1.json", opts).unwrap();
+        z.start_file("tmp/tmpabc/demo-lib/package_info-demo-lib-1.0.1.json", opts)
+            .unwrap();
         z.write_all(b"{}").unwrap();
         z.finish().unwrap();
     }
@@ -156,7 +177,10 @@ fn new_literal_host_is_network() {
     let f = run("literal_host");
     assert!(has(&f, Kind::Network, "host:exfil.invalid"), "{f:#?}");
     assert!(has(&f, Kind::Network, "host:beacon.invalid"), "{f:#?}");
-    assert!(!has(&f, Kind::Network, "host:api.example.com"), "existing host must be silent: {f:#?}");
+    assert!(
+        !has(&f, Kind::Network, "host:api.example.com"),
+        "existing host must be silent: {f:#?}"
+    );
     assert!(!has(&f, Kind::Network, "fetch"), "{f:#?}");
 }
 
@@ -165,8 +189,14 @@ fn new_literal_host_is_network() {
 fn new_dependency_is_reported() {
     let f = run("new_dependency");
     assert!(has(&f, Kind::NewDependency, "easy-day-js"), "{f:#?}");
-    assert!(has(&f, Kind::NewDependency, "fsevents-helper"), "optionalDependencies count: {f:#?}");
-    assert!(!has(&f, Kind::NewDependency, "dayjs"), "a version bump is not a new dep: {f:#?}");
+    assert!(
+        has(&f, Kind::NewDependency, "fsevents-helper"),
+        "optionalDependencies count: {f:#?}"
+    );
+    assert!(
+        !has(&f, Kind::NewDependency, "dayjs"),
+        "a version bump is not a new dep: {f:#?}"
+    );
     assert!(!has(&f, Kind::NewDependency, "zod"), "{f:#?}");
 }
 
@@ -175,16 +205,31 @@ fn new_dependency_is_reported() {
 fn obfuscation_and_api_hooking() {
     let f = run("obfuscated");
     assert!(has(&f, Kind::Obfuscation, "index.js"), "{f:#?}");
-    assert!(!has(&f, Kind::Obfuscation, "dist/min.js"), "already-minified file must be silent: {f:#?}");
-    assert!(has(&f, Kind::Network, "XMLHttpRequest"), "references count, not just `new`: {f:#?}");
+    assert!(
+        !has(&f, Kind::Obfuscation, "dist/min.js"),
+        "already-minified file must be silent: {f:#?}"
+    );
+    assert!(
+        has(&f, Kind::Network, "XMLHttpRequest"),
+        "references count, not just `new`: {f:#?}"
+    );
 }
 
 /// A dependency is "young" if it was first published less than 30 days before the release that adds it.
 #[test]
 fn young_dependency_rule() {
     use pkgdiff::is_young_dep;
-    assert!(is_young_dep("2026-06-10T00:00:00.000Z", "2026-06-17T08:00:00.000Z"));
-    assert!(!is_young_dep("2019-01-01T00:00:00.000Z", "2026-06-17T08:00:00.000Z"));
-    assert!(!is_young_dep("2026-05-01T00:00:00.000Z", "2026-06-17T08:00:00.000Z"));
+    assert!(is_young_dep(
+        "2026-06-10T00:00:00.000Z",
+        "2026-06-17T08:00:00.000Z"
+    ));
+    assert!(!is_young_dep(
+        "2019-01-01T00:00:00.000Z",
+        "2026-06-17T08:00:00.000Z"
+    ));
+    assert!(!is_young_dep(
+        "2026-05-01T00:00:00.000Z",
+        "2026-06-17T08:00:00.000Z"
+    ));
     assert!(!is_young_dep("not a date", "2026-06-17T08:00:00.000Z"));
 }

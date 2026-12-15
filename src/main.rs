@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use owo_colors::OwoColorize;
-use pkgdiff::{Finding, Kind, diff_npm, diff_paths, enrich_deps, release_time};
+use pkgdiff::{Eco, Finding, Kind, diff_npm, diff_paths, diff_pypi, enrich_deps, release_time};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -31,6 +31,12 @@ enum Cmd {
         old_ver: String,
         new_ver: String,
     },
+    /// Fetch two versions from PyPI and diff them.
+    Pypi {
+        name: String,
+        old_ver: String,
+        new_ver: String,
+    },
 }
 
 fn main() -> ExitCode {
@@ -47,9 +53,20 @@ fn main() -> ExitCode {
             format!("{name}@{new_ver}"),
             diff_npm(name, old_ver, new_ver),
         ),
+        (
+            Some(Cmd::Pypi {
+                name,
+                old_ver,
+                new_ver,
+            }),
+            _,
+        ) => (
+            format!("{name}@{new_ver}"),
+            diff_pypi(name, old_ver, new_ver),
+        ),
         (None, [old, new]) => (new.display().to_string(), diff_paths(old, new)),
         _ => {
-            eprintln!("usage: pkgdiff <OLD> <NEW> | pkgdiff npm <NAME> <OLD_VER> <NEW_VER>");
+            eprintln!("usage: pkgdiff <OLD> <NEW> | pkgdiff npm|pypi <NAME> <OLD_VER> <NEW_VER>");
             return ExitCode::from(2);
         }
     };
@@ -63,13 +80,23 @@ fn main() -> ExitCode {
     if !cli.offline {
         let at = match (&cli.at, &cli.cmd) {
             (Some(at), _) => Some(at.clone()),
-            (None, Some(Cmd::Npm { name, new_ver, .. })) => release_time(name, new_ver)
+            (None, Some(Cmd::Npm { name, new_ver, .. })) => release_time(Eco::Npm, name, new_ver)
+                .map_err(|e| eprintln!("note: no release time: {e}"))
+                .ok(),
+            (None, Some(Cmd::Pypi { name, new_ver, .. })) => release_time(Eco::Pypi, name, new_ver)
                 .map_err(|e| eprintln!("note: no release time: {e}"))
                 .ok(),
             _ => None,
         };
         match at {
-            Some(at) => enrich_deps(&mut findings, &at),
+            Some(at) => {
+                let eco = if matches!(cli.cmd, Some(Cmd::Pypi { .. })) {
+                    Eco::Pypi
+                } else {
+                    Eco::Npm
+                };
+                enrich_deps(&mut findings, &at, eco)
+            }
             None => eprintln!("note: skipping young-dependency check (no --at)"),
         }
     }

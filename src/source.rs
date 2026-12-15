@@ -15,7 +15,7 @@ pub fn load(path: &Path) -> Result<Files> {
         Ok(out)
     } else {
         let f = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
-        if path.extension().is_some_and(|e| e == "zip") {
+        if path.extension().is_some_and(|e| e == "zip" || e == "whl") {
             unzip(f)
         } else {
             unpack(f)
@@ -57,7 +57,7 @@ pub fn unpack(gz: impl Read) -> Result<Files> {
 }
 
 /// Unpack a zip in memory. Entries are decrypted with the dataset password if encrypted.
-fn unzip(f: std::fs::File) -> Result<Files> {
+pub fn unzip(f: impl Read + std::io::Seek) -> Result<Files> {
     let mut z = zip::ZipArchive::new(f)?;
     let mut files = Files::new();
     for i in 0..z.len() {
@@ -74,18 +74,29 @@ fn unzip(f: std::fs::File) -> Result<Files> {
     Ok(normalize(files))
 }
 
-/// Make the package root the directory of the shallowest `package.json` (outside node_modules),
-/// dropping files outside it. Without one, strip a single shared top-level directory.
+/// Make the package root the directory of the shallowest package.json, PKG-INFO, setup.py or
+/// pyproject.toml (outside node_modules), dropping files outside it. Without one, strip a single
+/// shared top-level directory. A wheel has no marker, so its root is the top level.
 fn normalize(mut files: Files) -> Files {
     let in_nm = |p: &str| p.starts_with("node_modules/") || p.contains("/node_modules/");
     files.retain(|(p, _)| !in_nm(p));
     let root = files
         .iter()
         .map(|(p, _)| p.as_str())
-        .filter(|p| *p == "package.json" || p.ends_with("/package.json"))
+        .filter(|p| {
+            let base = p.rsplit('/').next().unwrap_or(p);
+            matches!(
+                base,
+                "package.json" | "PKG-INFO" | "setup.py" | "pyproject.toml"
+            )
+        })
         .min_by_key(|p| p.matches('/').count())
-        .map(|p| p.strip_suffix("package.json").unwrap_or("").to_string());
+        .map(|p| p[..p.len() - p.rsplit('/').next().unwrap_or(p).len()].to_string());
+    let is_wheel = files.iter().any(|(p, _)| p.contains(".dist-info/METADATA"));
     let prefix = root.or_else(|| {
+        if is_wheel {
+            return None;
+        }
         let top = files.first()?.0.split('/').next()?.to_string() + "/";
         files
             .iter()
