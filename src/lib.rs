@@ -241,17 +241,37 @@ fn lock_entries(lock: &str) -> Result<Vec<(String, String, String)>> {
 
 /// Packages added or re-versioned between two package-lock.json files (removals ignored).
 pub fn lock_changes(old: &str, new: &str) -> Result<Vec<LockChange>> {
-    let old: std::collections::HashMap<_, _> = lock_entries(old)?
-        .into_iter()
-        .map(|(p, _, v)| (p, v))
+    let old = lock_entries(old)?;
+    let by_path: std::collections::HashMap<_, _> = old
+        .iter()
+        .map(|(p, _, v)| (p.as_str(), v.as_str()))
         .collect();
+    // Numeric major.minor.patch, prerelease sorts below its release.
+    let key = |v: &str| {
+        let (core, pre) = v.split_once('-').unwrap_or((v, "~"));
+        let n: Vec<u64> = core.split('.').map(|x| x.parse().unwrap_or(0)).collect();
+        (n, pre.to_string())
+    };
     let mut out: Vec<_> = lock_entries(new)?
         .into_iter()
         .filter_map(|(path, name, new)| {
-            let old = old.get(&path).cloned();
-            (old.as_ref() != Some(&new)).then_some(LockChange { name, old, new })
+            let old = match by_path.get(path.as_str()) {
+                Some(v) => Some(v.to_string()),
+                None => {
+                    // Hoisted or moved: pair by name.
+                    let vs: Vec<_> = old
+                        .iter()
+                        .filter(|(_, n, _)| *n == name)
+                        .map(|e| &e.2)
+                        .collect();
+                    if vs.contains(&&new) {
+                        return None;
+                    }
+                    vs.into_iter().max_by_key(|v| key(v)).cloned()
+                }
+            };
+            (old.as_ref() != Some(&new)).then_some((name, old, new))
         })
-        .map(|c| (c.name.clone(), c.old.clone(), c.new.clone()))
         .collect();
     out.sort();
     out.dedup();

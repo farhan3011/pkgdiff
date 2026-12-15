@@ -32,6 +32,9 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Diff every changed package between two package-lock.json files (npm v2/v3).
+    ///
+    /// Exit codes: 0 clean; 1 alerts found (any finding except a plain new dependency);
+    /// 2 no alerts but a registry lookup failed (fail closed), or a usage/input error.
     Lock {
         old_lock: PathBuf,
         new_lock: PathBuf,
@@ -268,5 +271,12 @@ fn lock(
             );
         }
     }
-    Ok(ExitCode::from(u8::from(alerts > 0)))
+    let failed = results.iter().any(|r| r.error.is_some());
+    Ok(ExitCode::from(if alerts > 0 {
+        1
+    } else if failed {
+        2
+    } else {
+        0
+    }))
 }
