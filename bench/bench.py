@@ -11,7 +11,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "target/release/pkgdiff"
+ECO = "npm"
 DATA = Path.home() / "pkgdiff-samples/npm"
+TOP_PYPI = "https://hugovk.github.io/top-pypi-packages/top-pypi-packages-30-days.min.json"
 REPO = "DataDog/malicious-software-packages-dataset"
 UA = {"User-Agent": "pkgdiff-bench"}
 _meta = {}
@@ -38,7 +40,8 @@ def registry(name):
     """Registry document for a package (cached in memory); None if not found."""
     if name not in _meta:
         try:
-            _meta[name] = get("https://registry.npmjs.org/" + name.replace("/", "%2f"))
+            _meta[name] = get(f"https://pypi.org/pypi/{name}/json" if ECO == "pypi"
+                              else "https://registry.npmjs.org/" + name.replace("/", "%2f"))
         except urllib.error.HTTPError:
             _meta[name] = None
     return _meta[name]
@@ -54,24 +57,34 @@ def fetch_file(url, dest):
 
 
 def positives_listing():
-    sha = next(x["sha"] for x in get(f"https://api.github.com/repos/{REPO}/git/trees/main:samples/npm")["tree"]
+    sha = next(x["sha"] for x in get(f"https://api.github.com/repos/{REPO}/git/trees/main:samples/{ECO}")["tree"]
                if x["path"] == "compromised_lib")
     tree = get(f"https://api.github.com/repos/{REPO}/git/trees/{sha}?recursive=1")
     assert not tree["truncated"], "tree truncated"
     out = []
     for x in tree["tree"]:
         if x["type"] == "blob" and x["path"].endswith(".zip"):
-            pkg, ver, fn = x["path"].split("/")
+            parts = x["path"].split("/")
+            if len(parts) != 3:
+                continue
+            pkg, ver, fn = parts
             name = pkg[0] + pkg[1:].replace("@", "/", 1) if pkg.startswith("@") else pkg
             out.append(dict(path=x["path"], name=name, ver=ver, date=fn[:10]))
     return out
 
 
 def stable(v):
-    return re.fullmatch(r"\d+\.\d+\.\d+", v) is not None
+    return re.fullmatch(r"\d+(\.\d+)*" if ECO == "pypi" else r"\d+\.\d+\.\d+", v) is not None
+
+
+def py_file(files):
+    """sdist, else first wheel, of a PyPI release's file list."""
+    return next((f for f in files if f["packagetype"] == "sdist"), files[0])
 
 
 def timed_versions(doc):
+    if ECO == "pypi":
+        return {v: min(f["upload_time_iso_8601"] for f in fs) for v, fs in doc["releases"].items() if fs}
     t = doc.get("time", {})
     return {v: t[v] for v in doc.get("versions", {}) if v in t}
 
@@ -89,13 +102,19 @@ def positive_pair(p, mal_versions):
     old = max(cands)[1]
     return dict(label="pos", name=p["name"], old=old, new=p["ver"], date=p["date"],
                 at=times.get(p["ver"]) or p["date"] + "T00:00:00Z",
-                old_url=doc["versions"][old]["dist"]["tarball"],
-                new_url="https://raw.githubusercontent.com/%s/main/samples/npm/compromised_lib/%s"
-                        % (REPO, urllib.parse.quote(p["path"])),
+                old_url=version_url(doc, old),
+                new_url="https://raw.githubusercontent.com/%s/main/samples/%s/compromised_lib/%s"
+                        % (REPO, ECO, urllib.parse.quote(p["path"])),
                 new_file=DATA / "malicious" / p["path"].replace("/", "__")), None
 
 
+def version_url(doc, v):
+    return py_file(doc["releases"][v])["url"] if ECO == "pypi" else doc["versions"][v]["dist"]["tarball"]
+
+
 def top_names(n):
+    if ECO == "pypi":
+        return [r["project"] for r in get(TOP_PYPI)["rows"][:n]]
     meta = get("https://registry.npmjs.org/npm-high-impact")
     url = meta["versions"][meta["dist-tags"]["latest"]]["dist"]["tarball"]
     # read straight from the downloaded bytes; nothing is extracted to disk
@@ -112,19 +131,19 @@ def negative_pairs(name, k):
     times = timed_versions(doc)
     vs = sorted((t, v) for v, t in times.items() if stable(v))[-(k + 1):]
     return [dict(label="neg", name=name, old=a[1], new=b[1], date=None, at=times[b[1]],
-                 old_url=doc["versions"][a[1]]["dist"]["tarball"],
-                 new_url=doc["versions"][b[1]]["dist"]["tarball"]) for a, b in zip(vs, vs[1:])]
+                 old_url=version_url(doc, a[1]), new_url=version_url(doc, b[1])) for a, b in zip(vs, vs[1:])]
 
 
-def tgz_path(name, ver):
-    return DATA / "clean" / f"{name.replace('/', '__')}-{ver}.tgz"
+def tgz_path(name, ver, url=""):
+    ext = ".tgz" if ECO == "npm" else "-" + urllib.parse.urlparse(url).path.rsplit("/", 1)[-1]
+    return DATA / "clean" / f"{name.replace('/', '__')}-{ver}{ext}"
 
 
 def prepare(pair):
     try:
-        pair["old_file"] = tgz_path(pair["name"], pair["old"])
+        pair["old_file"] = tgz_path(pair["name"], pair["old"], pair["old_url"])
         fetch_file(pair["old_url"], pair["old_file"])
-        pair.setdefault("new_file", tgz_path(pair["name"], pair["new"]))
+        pair.setdefault("new_file", tgz_path(pair["name"], pair["new"], pair["new_url"]))
         fetch_file(pair["new_url"], pair["new_file"])
         pair["error"] = None
     except Exception as e:
@@ -139,7 +158,7 @@ def run_pair(pair):
         return rec
     t = time.perf_counter()
     try:
-        r = subprocess.run([str(BIN), "--json", "--at", pair["at"], str(pair["old_file"]), str(pair["new_file"])],
+        r = subprocess.run([str(BIN), "--json", "--eco", ECO, "--at", pair["at"], str(pair["old_file"]), str(pair["new_file"])],
                            capture_output=True, text=True, timeout=120,
                            env={**os.environ, "PKGDIFF_CACHE": str(DATA.parent / "cache")})
         rec["status"] = r.returncode
@@ -165,7 +184,7 @@ def summarize(recs, skips):
     neg = [r for r in ok if r["label"] == "neg"]
     hit = lambda r: bool(r["findings"])
     hit2 = lambda r: any(f["kind"] != "env_access" for f in r["findings"])
-    L = ["# pkgdiff benchmark", "", f"Generated {datetime.now():%Y-%m-%d %H:%M}.", ""]
+    L = [f"# pkgdiff benchmark ({ECO})", "", f"Generated {datetime.now():%Y-%m-%d %H:%M}.", ""]
     alert = lambda r: any(f["kind"] != "new_dependency" for f in r["findings"])
     L += ["| metric | value |", "|---|---|",
           f"| **alert-recall** (positives with a non-NewDependency finding) | {pct(sum(map(alert, pos)), len(pos))} |",
@@ -209,7 +228,8 @@ def summarize(recs, skips):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--limit-pos", type=int, default=150)
+    ap.add_argument("--eco", choices=["npm", "pypi"], default="npm")
+    ap.add_argument("--limit-pos", type=int, default=None)
     ap.add_argument("--top", type=int, default=200)
     ap.add_argument("--bumps", type=int, default=2)
     ap.add_argument("--seed", type=int, default=0)
@@ -223,7 +243,16 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     a.workers = min(a.workers, 4)
-    if a.final:
+    global ECO, DATA
+    ECO, DATA = a.eco, Path.home() / "pkgdiff-samples" / a.eco
+    if a.limit_pos is None:
+        a.limit_pos = 10**9 if ECO == "pypi" else 150  # pypi: every compromised_lib zip
+    if a.final and ECO == "pypi":
+        # all pypi positives are tuning positives: the final slice is negatives only, rank 200-700
+        a.exclude, a.limit_pos, a.top_offset, a.top, a.bumps = None, 0, 200, 500, 2
+        if a.out.endswith("latest.md"):
+            a.out = str(ROOT / "bench/results/pypi_final.md")
+    elif a.final:
         a.exclude, a.limit_pos, a.top_offset, a.top, a.bumps = str(ROOT / "bench/tuning_pairs.jsonl"), 10**9, 500, 500, 2
         if a.out.endswith("latest.md"):
             a.out = str(ROOT / "bench/results/final.md")
@@ -237,7 +266,7 @@ def main():
         listing = [p for p in listing if (p["name"], p["ver"]) not in done]
     sample = random.Random(a.seed).sample(sorted(listing, key=lambda p: p["path"]), min(a.limit_pos, len(listing)))
     names = top_names(a.top_offset + a.top)[a.top_offset:]
-    print(f"plan: {len(listing)} compromised_lib zips ({len(mal_versions)} packages), sampling {len(sample)}; "
+    print(f"plan[{ECO}]: {len(listing)} compromised_lib zips ({len(mal_versions)} packages), sampling {len(sample)}; "
           f"top {len(names)} packages x {a.bumps} bumps")
     print("sample months:", dict(Counter(p["date"][:7] for p in sample)))
     if a.dry_run:

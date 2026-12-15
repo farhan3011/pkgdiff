@@ -13,6 +13,9 @@ struct Cli {
     /// Release time (RFC 3339) of NEW, for the young-dependency check on local paths.
     #[arg(long, global = true)]
     at: Option<String>,
+    /// Registry for the young-dependency check on local paths: npm (default) or pypi.
+    #[arg(long, global = true, default_value = "npm")]
+    eco: String,
     /// Skip registry lookups for new dependencies.
     #[arg(long, global = true)]
     offline: bool,
@@ -90,7 +93,7 @@ fn main() -> ExitCode {
         };
         match at {
             Some(at) => {
-                let eco = if matches!(cli.cmd, Some(Cmd::Pypi { .. })) {
+                let eco = if matches!(cli.cmd, Some(Cmd::Pypi { .. })) || cli.eco == "pypi" {
                     Eco::Pypi
                 } else {
                     Eco::Npm
