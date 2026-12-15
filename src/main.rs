@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use owo_colors::OwoColorize;
-use pkgdiff::{Finding, Kind, diff_npm, diff_paths};
+use pkgdiff::{Finding, Kind, diff_npm, diff_paths, enrich_deps, release_time};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -10,6 +10,12 @@ struct Cli {
     /// Print findings as JSON.
     #[arg(long, global = true)]
     json: bool,
+    /// Release time (RFC 3339) of NEW, for the young-dependency check on local paths.
+    #[arg(long, global = true)]
+    at: Option<String>,
+    /// Skip registry lookups for new dependencies.
+    #[arg(long, global = true)]
+    offline: bool,
     /// OLD and NEW paths (directories or .tgz); omit when using a subcommand.
     #[arg(num_args = 2, value_names = ["OLD", "NEW"])]
     paths: Vec<PathBuf>,
@@ -47,13 +53,26 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let findings = match res {
+    let mut findings = match res {
         Ok(f) => f,
         Err(e) => {
             eprintln!("error: {e:#}");
             return ExitCode::from(2);
         }
     };
+    if !cli.offline {
+        let at = match (&cli.at, &cli.cmd) {
+            (Some(at), _) => Some(at.clone()),
+            (None, Some(Cmd::Npm { name, new_ver, .. })) => release_time(name, new_ver)
+                .map_err(|e| eprintln!("note: no release time: {e}"))
+                .ok(),
+            _ => None,
+        };
+        match at {
+            Some(at) => enrich_deps(&mut findings, &at),
+            None => eprintln!("note: skipping young-dependency check (no --at)"),
+        }
+    }
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&findings).unwrap());
     } else {

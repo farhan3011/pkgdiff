@@ -29,6 +29,8 @@ pub enum Kind {
     NewDependency,
     /// A JS file whose longest line grew past 1000 chars (minified or packed).
     Obfuscation,
+    /// A new dependency first published less than 30 days before the release adding it.
+    YoungDependency,
 }
 
 /// One capability found at a location.
@@ -120,4 +122,76 @@ pub fn diff_npm(name: &str, old_ver: &str, new_ver: &str) -> Result<Vec<Finding>
         fetch_tarball(name, old_ver)?,
         fetch_tarball(name, new_ver)?,
     ))
+}
+
+/// True iff `created` is 0..30 days before `at` (both RFC 3339); false if either fails to parse.
+pub fn is_young_dep(created: &str, at: &str) -> bool {
+    let (Ok(c), Ok(a)) = (
+        created.parse::<jiff::Timestamp>(),
+        at.parse::<jiff::Timestamp>(),
+    ) else {
+        return false;
+    };
+    (0..30 * 86400).contains(&(a.as_second() - c.as_second()))
+}
+
+/// First-publish time of an npm package, cached in `$PKGDIFF_CACHE` if set. Failures are
+/// never treated as evidence (deleted malicious packages would leak future knowledge).
+fn created_time(name: &str) -> Result<String> {
+    let cache = std::env::var_os("PKGDIFF_CACHE")
+        .map(|d| std::path::Path::new(&d).join(name.replace('/', "__")));
+    if let Some(c) = cache.as_ref().and_then(|c| std::fs::read_to_string(c).ok()) {
+        return Ok(c);
+    }
+    let doc = ureq::get(format!(
+        "https://registry.npmjs.org/{}",
+        name.replace('/', "%2f")
+    ))
+    .call()?
+    .body_mut()
+    .read_to_string()?;
+    let v: serde_json::Value = serde_json::from_str(&doc)?;
+    let created = v["time"]["created"]
+        .as_str()
+        .context("no time.created")?
+        .to_string();
+    if let Some(c) = cache {
+        std::fs::create_dir_all(c.parent().unwrap()).ok();
+        std::fs::write(c, &created).ok();
+    }
+    Ok(created)
+}
+
+/// Network step: add a `YoungDependency` finding for each `NewDependency` first published
+/// less than 30 days before `at` (RFC 3339 release time). Lookup failures only print a note.
+pub fn enrich_deps(findings: &mut Vec<Finding>, at: &str) {
+    let mut young = Vec::new();
+    for f in findings.iter().filter(|f| f.kind == Kind::NewDependency) {
+        match created_time(&f.detail) {
+            Ok(c) if is_young_dep(&c, at) => young.push(Finding {
+                kind: Kind::YoungDependency,
+                ..f.clone()
+            }),
+            Ok(_) => {}
+            Err(e) => eprintln!("note: no registry data for dependency {}: {e}", f.detail),
+        }
+    }
+    findings.extend(young);
+    findings.sort_by(|a, b| (&a.file, a.line, &a.detail).cmp(&(&b.file, b.line, &b.detail)));
+}
+
+/// Registry publish time of `name@ver` (RFC 3339).
+pub fn release_time(name: &str, ver: &str) -> Result<String> {
+    let doc = ureq::get(format!(
+        "https://registry.npmjs.org/{}",
+        name.replace('/', "%2f")
+    ))
+    .call()?
+    .body_mut()
+    .read_to_string()?;
+    let v: serde_json::Value = serde_json::from_str(&doc)?;
+    Ok(v["time"][ver]
+        .as_str()
+        .context("version has no publish time")?
+        .to_string())
 }

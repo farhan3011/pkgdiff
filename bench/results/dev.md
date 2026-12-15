@@ -1,16 +1,18 @@
 # pkgdiff benchmark
 
-Generated 2026-12-14 14:27.
+Generated 2026-12-15 15:55.
 
 | metric | value |
 |---|---|
+| **alert-recall** (positives with a non-NewDependency finding) | 142/143 (99.3%) |
+| **alert-false-alarm** (negatives with a non-NewDependency finding) | 22/395 (5.6%) |
 | recall (positives with >=1 finding) | 142/143 (99.3%) |
 | false-alarm rate (negatives with >=1 finding) | 41/395 (10.4%) |
 | recall, ignoring EnvAccess-only | 142/143 (99.3%) |
 | false-alarm, ignoring EnvAccess-only | 38/395 (9.6%) |
-| recall, ignoring NewDependency-only | 135/143 (94.4%) |
-| false-alarm, ignoring NewDependency-only | 16/395 (4.1%) |
-| median / p95 ms per diff | 8 / 187 |
+| recall, ignoring NewDependency-only | 142/143 (99.3%) |
+| false-alarm, ignoring NewDependency-only | 22/395 (5.6%) |
+| median / p95 ms per diff | 9 / 249 |
 
 Pairs run: 143 positive, 395 negative. Errors (excluded): none.
 Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
@@ -26,6 +28,7 @@ Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
 | new_dependency | 19/143 (13.3%) | 30/395 (7.6%) |
 | obfuscation | 6/143 (4.2%) | 5/395 (1.3%) |
 | process_exec | 67/143 (46.9%) | 0/395 (0.0%) |
+| young_dependency | 8/143 (5.6%) | 7/395 (1.8%) |
 
 ## Positives by zip month
 
@@ -50,11 +53,11 @@ Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
 - 2x `new_dependency` obug (package.json)
 - 2x `new_dependency` verkit (package.json)
 - 2x `new_dependency` semver (package.json)
-- 1x `new_dependency` fast-uri (package.json)
 - 1x `new_dependency` require-from-string (package.json)
+- 1x `new_dependency` fast-uri (package.json)
 - 1x `new_dependency` minipass (package.json)
-- 1x `new_dependency` @typescript/typescript-openbsd-arm64 (package.json)
-- 1x `new_dependency` @typescript/typescript-sunos-x64 (package.json)
+- 1x `young_dependency` @typescript/typescript-netbsd-arm64 (package.json)
+- 1x `new_dependency` @typescript/typescript-darwin-x64 (package.json)
 
 ## Missed positives (1)
 

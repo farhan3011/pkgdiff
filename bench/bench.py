@@ -88,6 +88,7 @@ def positive_pair(p, mal_versions):
         return None, "no clean predecessor"
     old = max(cands)[1]
     return dict(label="pos", name=p["name"], old=old, new=p["ver"], date=p["date"],
+                at=times.get(p["ver"]) or p["date"] + "T00:00:00Z",
                 old_url=doc["versions"][old]["dist"]["tarball"],
                 new_url="https://raw.githubusercontent.com/%s/main/samples/npm/compromised_lib/%s"
                         % (REPO, urllib.parse.quote(p["path"])),
@@ -110,7 +111,7 @@ def negative_pairs(name, k):
         return []
     times = timed_versions(doc)
     vs = sorted((t, v) for v, t in times.items() if stable(v))[-(k + 1):]
-    return [dict(label="neg", name=name, old=a[1], new=b[1], date=None,
+    return [dict(label="neg", name=name, old=a[1], new=b[1], date=None, at=times[b[1]],
                  old_url=doc["versions"][a[1]]["dist"]["tarball"],
                  new_url=doc["versions"][b[1]]["dist"]["tarball"]) for a, b in zip(vs, vs[1:])]
 
@@ -138,8 +139,9 @@ def run_pair(pair):
         return rec
     t = time.perf_counter()
     try:
-        r = subprocess.run([str(BIN), "--json", str(pair["old_file"]), str(pair["new_file"])],
-                           capture_output=True, text=True, timeout=120)
+        r = subprocess.run([str(BIN), "--json", "--at", pair["at"], str(pair["old_file"]), str(pair["new_file"])],
+                           capture_output=True, text=True, timeout=120,
+                           env={**os.environ, "PKGDIFF_CACHE": str(DATA.parent / "cache")})
         rec["status"] = r.returncode
         if r.returncode in (0, 1):
             rec["findings"] = json.loads(r.stdout)
@@ -164,7 +166,10 @@ def summarize(recs, skips):
     hit = lambda r: bool(r["findings"])
     hit2 = lambda r: any(f["kind"] != "env_access" for f in r["findings"])
     L = ["# pkgdiff benchmark", "", f"Generated {datetime.now():%Y-%m-%d %H:%M}.", ""]
+    alert = lambda r: any(f["kind"] != "new_dependency" for f in r["findings"])
     L += ["| metric | value |", "|---|---|",
+          f"| **alert-recall** (positives with a non-NewDependency finding) | {pct(sum(map(alert, pos)), len(pos))} |",
+          f"| **alert-false-alarm** (negatives with a non-NewDependency finding) | {pct(sum(map(alert, neg)), len(neg))} |",
           f"| recall (positives with >=1 finding) | {pct(sum(map(hit, pos)), len(pos))} |",
           f"| false-alarm rate (negatives with >=1 finding) | {pct(sum(map(hit, neg)), len(neg))} |",
           f"| recall, ignoring EnvAccess-only | {pct(sum(map(hit2, pos)), len(pos))} |",
@@ -210,11 +215,18 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--exclude", help="jsonl of an earlier run; its positives are skipped")
     ap.add_argument("--top-offset", type=int, default=0)
+    ap.add_argument("--final", action="store_true",
+                    help="FINAL TEST preset: all positives not in bench/tuning_pairs.jsonl, "
+                         "negatives top-offset 500, top 500, bumps 2. Run once, at the end.")
     ap.add_argument("--out", default=str(ROOT / "bench/results/latest.md"))
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     a.workers = min(a.workers, 4)
+    if a.final:
+        a.exclude, a.limit_pos, a.top_offset, a.top, a.bumps = str(ROOT / "bench/tuning_pairs.jsonl"), 10**9, 500, 500, 2
+        if a.out.endswith("latest.md"):
+            a.out = str(ROOT / "bench/results/final.md")
 
     listing = positives_listing()
     mal_versions = defaultdict(set)

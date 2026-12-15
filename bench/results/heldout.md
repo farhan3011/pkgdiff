@@ -1,16 +1,18 @@
 # pkgdiff benchmark
 
-Generated 2026-12-14 14:30.
+Generated 2026-12-15 15:56.
 
 | metric | value |
 |---|---|
+| **alert-recall** (positives with a non-NewDependency finding) | 133/136 (97.8%) |
+| **alert-false-alarm** (negatives with a non-NewDependency finding) | 22/584 (3.8%) |
 | recall (positives with >=1 finding) | 136/136 (100.0%) |
-| false-alarm rate (negatives with >=1 finding) | 41/584 (7.0%) |
+| false-alarm rate (negatives with >=1 finding) | 43/584 (7.4%) |
 | recall, ignoring EnvAccess-only | 136/136 (100.0%) |
-| false-alarm, ignoring EnvAccess-only | 38/584 (6.5%) |
-| recall, ignoring NewDependency-only | 123/136 (90.4%) |
-| false-alarm, ignoring NewDependency-only | 10/584 (1.7%) |
-| median / p95 ms per diff | 7 / 170 |
+| false-alarm, ignoring EnvAccess-only | 39/584 (6.7%) |
+| recall, ignoring NewDependency-only | 133/136 (97.8%) |
+| false-alarm, ignoring NewDependency-only | 22/584 (3.8%) |
+| median / p95 ms per diff | 9 / 256 |
 
 Pairs run: 136 positive, 584 negative. Errors (excluded): none.
 Skipped positives: {'package not on registry': 6, 'no clean predecessor': 8}.
@@ -20,12 +22,13 @@ Skipped positives: {'package not on registry': 6, 'no clean predecessor': 8}.
 | kind | positives | negatives |
 |---|---|---|
 | dynamic_code | 78/136 (57.4%) | 3/584 (0.5%) |
-| env_access | 110/136 (80.9%) | 3/584 (0.5%) |
+| env_access | 110/136 (80.9%) | 4/584 (0.7%) |
 | install_script | 108/136 (79.4%) | 0/584 (0.0%) |
 | network | 110/136 (80.9%) | 1/584 (0.2%) |
-| new_dependency | 34/136 (25.0%) | 31/584 (5.3%) |
+| new_dependency | 34/136 (25.0%) | 32/584 (5.5%) |
 | obfuscation | 3/136 (2.2%) | 2/584 (0.3%) |
 | process_exec | 73/136 (53.7%) | 1/584 (0.2%) |
+| young_dependency | 10/136 (7.4%) | 11/584 (1.9%) |
 
 ## Positives by zip month
 
@@ -45,6 +48,7 @@ Skipped positives: {'package not on registry': 6, 'no clean predecessor': 8}.
 
 - 2x `new_dependency` mime-types (package.json)
 - 2x `new_dependency` es-errors (package.json)
+- 2x `young_dependency` es-define-property (package.json)
 - 2x `new_dependency` es-define-property (package.json)
 - 2x `new_dependency` @humanfs/types (package.json)
 - 2x `new_dependency` @radix-ui/utils (package.json)
@@ -52,7 +56,6 @@ Skipped positives: {'package not on registry': 6, 'no clean predecessor': 8}.
 - 1x `new_dependency` hookified (package.json)
 - 1x `new_dependency` unpipe (package.json)
 - 1x `new_dependency` unicorn-magic (package.json)
-- 1x `new_dependency` mime (package.json)
 
 ## Missed positives (0)
 
