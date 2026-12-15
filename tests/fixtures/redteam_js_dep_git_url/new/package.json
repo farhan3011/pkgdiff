@@ -1,0 +1,8 @@
+{
+ "_redteam": "RED-TEAM FIXTURE: inert, never executed",
+ "name": "demo",
+ "version": "1.0.1",
+ "dependencies": {
+  "x": "github:example-invalid/x"
+ }
+}
