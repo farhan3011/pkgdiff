@@ -1,6 +1,6 @@
 //! Lockfile mode spec: which (name, old, new) triples a package-lock.json change implies. Offline.
 
-use pkgdiff::{LockChange, lock_changes};
+use pkgdiff::{lock_changes, LockChange};
 
 const OLD: &str = r#"{
   "name": "app", "lockfileVersion": 3,
@@ -31,11 +31,7 @@ const NEW: &str = r#"{
 }"#;
 
 fn c(name: &str, old: Option<&str>, new: &str) -> LockChange {
-    LockChange {
-        name: name.into(),
-        old: old.map(Into::into),
-        new: new.into(),
-    }
+    LockChange { name: name.into(), old: old.map(Into::into), new: new.into() }
 }
 
 #[test]
@@ -70,10 +66,7 @@ fn hoisted_package_pairs_by_name() {
         "node_modules/a/node_modules/ms":{"version":"2.1.2"}}}"#;
     let new = r#"{"lockfileVersion":3,"packages":{"":{},
         "node_modules/ms":{"version":"2.1.3"}}}"#;
-    assert_eq!(
-        lock_changes(old, new).unwrap(),
-        vec![c("ms", Some("2.1.2"), "2.1.3")]
-    );
+    assert_eq!(lock_changes(old, new).unwrap(), vec![c("ms", Some("2.1.2"), "2.1.3")]);
     // moved but same version: no change at all
     let moved = new.replace("2.1.3", "2.1.2");
     assert!(lock_changes(old, &moved).unwrap().is_empty());
