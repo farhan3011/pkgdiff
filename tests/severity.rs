@@ -38,3 +38,9 @@ fn kinds() {
     assert!(is_alert(&f(Kind::InstallScript, "postinstall: node x.js", "package.json")));
     assert!(is_alert(&f(Kind::Network, "host:exfil.invalid", "lib/a.js")));
 }
+
+#[test]
+fn npm_config_env_is_not_secret_unless_token() {
+    assert!(!is_alert(&f(Kind::EnvAccess, "npm_config_loglevel", "node.js")));
+    assert!(is_alert(&f(Kind::EnvAccess, "npm_config__authToken", "node.js")));
+}
