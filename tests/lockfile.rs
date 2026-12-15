@@ -58,3 +58,16 @@ fn identical_lockfiles_have_no_changes() {
 fn garbage_lockfile_is_an_error() {
     assert!(lock_changes("not json", NEW).is_err());
 }
+
+/// npm re-hoists packages between lockfiles; a package that moved path is an update, not an addition.
+#[test]
+fn hoisted_package_pairs_by_name() {
+    let old = r#"{"lockfileVersion":3,"packages":{"":{},
+        "node_modules/a/node_modules/ms":{"version":"2.1.2"}}}"#;
+    let new = r#"{"lockfileVersion":3,"packages":{"":{},
+        "node_modules/ms":{"version":"2.1.3"}}}"#;
+    assert_eq!(lock_changes(old, new).unwrap(), vec![c("ms", Some("2.1.2"), "2.1.3")]);
+    // moved but same version: no change at all
+    let moved = new.replace("2.1.3", "2.1.2");
+    assert!(lock_changes(old, &moved).unwrap().is_empty());
+}
