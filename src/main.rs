@@ -2,7 +2,7 @@ use clap::{Parser, Subcommand};
 use owo_colors::OwoColorize;
 use pkgdiff::{
     Eco, Finding, Kind, diff_npm, diff_npm_from, diff_paths, diff_pypi, enrich_deps, lock_changes,
-    release_time, set_no_cache,
+    provenance_from, provenance_npm, release_time, set_no_cache,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -50,6 +50,22 @@ enum Cmd {
         name: String,
         old_ver: String,
         new_ver: String,
+        /// Also compare NEW with its GitHub source at the release tag.
+        #[arg(long)]
+        git: bool,
+    },
+    /// Compare a published npm version with its GitHub source (registry-vs-git check).
+    Provenance {
+        /// Only `npm` is supported.
+        eco: String,
+        name: String,
+        ver: String,
+        /// Use these local published files (.tgz/.zip/dir) instead of fetching the tarball.
+        #[arg(long)]
+        from: Option<PathBuf>,
+        /// Repository URL, overriding the package.json field.
+        #[arg(long)]
+        repo: Option<String>,
     },
     /// Fetch two versions from PyPI and diff them.
     Pypi {
@@ -83,11 +99,33 @@ fn main() -> ExitCode {
                 name,
                 old_ver,
                 new_ver,
+                git,
             }),
             _,
         ) => (
             format!("{name}@{new_ver}"),
-            diff_npm(name, old_ver, new_ver),
+            diff_npm(name, old_ver, new_ver).and_then(|mut f| {
+                if *git {
+                    f.extend(provenance_npm(name, new_ver)?);
+                }
+                Ok(f)
+            }),
+        ),
+        (Some(Cmd::Provenance { eco, name, ver, from, repo }), _) => (
+            format!("{name}@{ver}"),
+            (|| {
+                anyhow::ensure!(eco == "npm", "only npm is supported");
+                match from {
+                    None => provenance_npm(name, ver),
+                    Some(p) => Ok(provenance_from(
+                        &pkgdiff::load_files(p)?,
+                        name,
+                        ver,
+                        repo.clone().map(Into::into),
+                    )
+                    .unwrap_or_default()),
+                }
+            })(),
         ),
         (
             Some(Cmd::Pypi {
@@ -155,7 +193,8 @@ fn report(label: &str, findings: &[Finding]) {
             | Kind::DynamicCode
             | Kind::InstallScript
             | Kind::Unparseable
-            | Kind::Obfuscation => {
+            | Kind::Obfuscation
+            | Kind::NotInGit => {
                 println!("{}", line.red())
             }
             _ => println!("{}", line.yellow()),

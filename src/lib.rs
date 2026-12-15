@@ -2,8 +2,11 @@
 //! Package code is only parsed, never installed or executed.
 
 mod caps;
+mod prov;
 mod py;
 mod source;
+
+pub use prov::{git_mismatch, provenance_from, provenance_npm};
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -32,6 +35,8 @@ pub enum Kind {
     Obfuscation,
     /// A new dependency first published less than 30 days before the release adding it.
     YoungDependency,
+    /// Published code that differs from, or is absent from, the git source at the release tag.
+    NotInGit,
 }
 
 /// One capability found at a location.
@@ -362,4 +367,9 @@ pub fn release_time(eco: Eco, name: &str, ver: &str) -> Result<String> {
         .as_str()
         .context("version has no publish time")?
         .to_string())
+}
+
+/// Load a package from a directory, `.tgz` or `.zip` into memory (never executed).
+pub fn load_files(path: &Path) -> Result<Vec<(String, Vec<u8>)>> {
+    source::load(path)
 }
