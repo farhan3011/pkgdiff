@@ -42,7 +42,7 @@ fn postinstall_exfil() {
 fn eval_base64() {
     let f = run("eval_base64");
     assert!(has(&f, Kind::DynamicCode, "eval"), "{f:#?}");
-    assert!(has(&f, Kind::DynamicCode, "Function"), "{f:#?}");
+    assert!(has(&f, Kind::DynamicCode, "Function(literal)"), "{f:#?}");
     let e = f.iter().find(|x| x.detail == "eval").unwrap();
     assert_eq!((e.file.as_str(), e.line), ("index.js", 3));
 }
