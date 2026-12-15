@@ -2,6 +2,13 @@
 name = "pkgdiff"
 version = "0.1.0"
 edition = "2024"
+description = "See what a new npm/PyPI release can suddenly do (network, process exec, eval, install hooks) before you install it"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/farhan3011/pkgdiff"
+readme = "README.md"
+authors = ["farhan3011"]
+keywords = ["supply-chain", "npm", "pypi", "security", "static-analysis"]
+categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 anyhow = "1.0.105"
