@@ -1,6 +1,6 @@
 # pkgdiff benchmark (npm)
 
-Generated 2026-12-15 17:35.
+Generated 2026-12-15 17:45.
 
 | metric | value |
 |---|---|
@@ -13,7 +13,7 @@ Generated 2026-12-15 17:35.
 | false-alarm, ignoring EnvAccess-only | 86/1451 (5.9%) |
 | recall, ignoring NewDependency-only | n/a |
 | false-alarm, ignoring NewDependency-only | 40/1451 (2.8%) |
-| median / p95 ms per diff | 17 / 48 |
+| median / p95 ms per diff | 16 / 49 |
 
 Pairs run: 0 positive, 1451 negative. Errors (excluded): none.
 Skipped positives: none.

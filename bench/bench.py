@@ -18,6 +18,7 @@ REPO = "DataDog/malicious-software-packages-dataset"
 UA = {"User-Agent": "pkgdiff-bench"}
 _meta = {}
 EPHEMERAL = False
+FINAL = False
 
 
 def wilson(k, n, z=1.96):
@@ -80,7 +81,7 @@ def positives_listing():
                 continue
             pkg, ver, fn = parts
             name = pkg[0] + pkg[1:].replace("@", "/", 1) if pkg.startswith("@") else pkg
-            out.append(dict(path=x["path"], name=name, ver=ver, date=fn[:10]))
+            out.append(dict(path=x["path"], name=name, ver=ver, date=fn[:10], size=x.get("size", 0)))
     return out
 
 
@@ -122,7 +123,7 @@ def positive_pair(p, mal_versions):
         return None, "no clean predecessor"
     return dict(label="pos", name=p["name"], old=old, new=p["ver"], date=p["date"],
                 at=times.get(p["ver"]) or p["date"] + "T00:00:00Z",
-                old_url=version_url(doc, old),
+                old_url=version_url(doc, old), old_size=version_size(doc, old), new_size=p["size"],
                 new_url="https://raw.githubusercontent.com/%s/main/samples/%s/compromised_lib/%s"
                         % (REPO, ECO, urllib.parse.quote(p["path"])),
                 new_file=DATA / "malicious" / p["path"].replace("/", "__")), None
@@ -130,6 +131,14 @@ def positive_pair(p, mal_versions):
 
 def version_url(doc, v):
     return py_file(doc["releases"][v])["url"] if ECO == "pypi" else doc["versions"][v]["dist"]["tarball"]
+
+
+def version_size(doc, v):
+    """Approximate download bytes of one version: PyPI file size; npm dist.unpackedSize (an
+    overestimate of the tarball, the registry has no cheap tarball size); 0 if unknown."""
+    if ECO == "pypi":
+        return py_file(doc["releases"][v]).get("size", 0)
+    return doc["versions"][v]["dist"].get("unpackedSize", 0)
 
 
 def top_names(n):
@@ -152,7 +161,8 @@ def negative_pairs(name, k):
     newest = [v for _, v in sorted((t, v) for v, t in times.items() if stable(v))[-k:]]
     pairs = [(predecessor(v, times), v) for v in newest]
     return [dict(label="neg", name=name, old=o, new=v, date=None, at=times[v],
-                 old_url=version_url(doc, o), new_url=version_url(doc, v)) for o, v in pairs if o]
+                 old_url=version_url(doc, o), new_url=version_url(doc, v),
+                 old_size=version_size(doc, o), new_size=version_size(doc, v)) for o, v in pairs if o]
 
 
 def tgz_path(name, ver, url=""):
@@ -168,6 +178,8 @@ def prepare(pair):
             tag = f".eph{threading.get_ident()}"
             pair["old_file"] = pair["old_file"].with_name(pair["old_file"].name + tag)
             pair["tmp"] = [pair["old_file"]]
+            if pair["label"] == "pos" and FINAL:  # --final also drops the positive zip after the diff
+                pair["tmp"].append(pair["new_file"])
             if pair["label"] == "neg":
                 pair["new_file"] = pair["new_file"].with_name(pair["new_file"].name + tag)
                 pair["tmp"].append(pair["new_file"])
@@ -180,7 +192,7 @@ def prepare(pair):
 
 
 def prepare_and_run(pair):
-    """--ephemeral: download, diff, then delete the clean tarballs (positives' zips stay)."""
+    """--ephemeral: download, diff, then delete the clean tarballs (positives' zips too with --final)."""
     try:
         return run_pair(prepare(pair))
     finally:
@@ -218,6 +230,39 @@ def run_pair(pair):
 
 def pct(a, b):
     return f"{a}/{b} ({100 * a / b:.1f}%)" if b else "n/a"
+
+
+def key(r):
+    return (r["label"], r["name"], r["old"], r["new"])
+
+
+def load_jsonl(path):
+    """Records of a (possibly interrupted) run: last record per pair wins, skip lines counted."""
+    recs, skips = {}, Counter()
+    for line in open(path):
+        if line.strip():
+            r = json.loads(line)
+            if r["label"] == "skip":
+                skips[r["why"]] += 1
+            else:
+                recs[key(r)] = r
+    return list(recs.values()), skips
+
+
+def estimate(pairs, ephemeral):
+    mb = lambda b: f"{b / 1e6:.0f} MB"
+    for label in ("pos", "neg"):
+        ps = [p for p in pairs if p["label"] == label]
+        urls = {}
+        for p in ps:
+            urls[p["old_url"]] = p["old_size"]
+            urls[p["new_url"]] = p["new_size"]
+        per = sum(p["old_size"] + p["new_size"] for p in ps)
+        unknown = sum(1 for p in ps for s in (p["old_size"], p["new_size"]) if not s)
+        print(f"  {label}: {len(ps)} pairs, {len(urls)} unique files; ~{mb(per)} downloaded with --ephemeral "
+              f"(old+new per pair), ~{mb(sum(urls.values()))} unique; {unknown} files of unknown size")
+    print(f"  total: {len(pairs)} pairs; peak disk with --ephemeral is a few workers' tarballs "
+          f"(npm sizes are unpacked sizes: an overestimate)")
 
 
 def summarize(recs, skips):
@@ -284,12 +329,15 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "bench/results/latest.md"))
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--resume", help="jsonl of an interrupted run: append to it and skip pairs it already holds")
+    ap.add_argument("--estimate", action="store_true",
+                    help="plan the pairs and print counts and approximate download bytes; downloads nothing")
     ap.add_argument("--ephemeral", action="store_true",
                     help="delete each downloaded clean tarball right after its diff (low disk)")
     a = ap.parse_args()
     a.workers = min(a.workers, 4)
-    global ECO, DATA, EPHEMERAL
-    EPHEMERAL = a.ephemeral
+    global ECO, DATA, EPHEMERAL, FINAL
+    EPHEMERAL, FINAL = a.ephemeral, a.final
     ECO, DATA = a.eco, Path.home() / "pkgdiff-samples" / a.eco
     if a.limit_pos is None:
         a.limit_pos = 10**9 if ECO == "pypi" else 150  # pypi: every compromised_lib zip
@@ -315,9 +363,9 @@ def main():
     print(f"plan[{ECO}]: {len(listing)} compromised_lib zips ({len(mal_versions)} packages), sampling {len(sample)}; "
           f"top {len(names)} packages x {a.bumps} bumps")
     print("sample months:", dict(Counter(p["date"][:7] for p in sample)))
-    if a.dry_run:
+    if a.dry_run and not a.estimate:
         return
-    if not BIN.exists():
+    if not BIN.exists() and not a.estimate:
         sys.exit("build first: cargo build --release")
 
     skips, pairs = Counter(), []
@@ -329,19 +377,32 @@ def main():
                 skips[why] += 1
         for ps in ex.map(lambda n: negative_pairs(n, a.bumps), names):
             pairs += ps
-        if a.ephemeral:
-            print(f"{len(pairs)} pairs; downloading and diffing one by one...", flush=True)
-            recs = list(ex.map(prepare_and_run, pairs))
-        else:
-            print(f"{len(pairs)} pairs; downloading...", flush=True)
-            pairs = list(ex.map(prepare, pairs))
-            recs = list(ex.map(run_pair, pairs))
+        if a.estimate:
+            print(f"estimate[{ECO}]: skipped positives {dict(skips) or 'none'}")
+            estimate(pairs, a.ephemeral)
+            return
 
-    out = ROOT / "bench/results"
-    out.mkdir(exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    (out / f"{stamp}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
-    print("jsonl:", out / f"{stamp}.jsonl")
+        out = ROOT / "bench/results"
+        out.mkdir(exist_ok=True)
+        path = Path(a.resume) if a.resume else out / f"{datetime.now():%Y%m%d-%H%M%S}.jsonl"
+        done = set()
+        if a.resume:
+            done = {key(r) for r in load_jsonl(path)[0] if not r["error"]}
+        else:
+            path.write_text("".join(json.dumps(dict(label="skip", why=w)) + "\n" for w, n in skips.items() for _ in range(n)))
+        todo = [p for p in pairs if key(p) not in done]
+        print(f"{len(pairs)} pairs ({len(done)} already done); {'downloading and diffing one by one' if a.ephemeral else 'downloading and diffing'}...", flush=True)
+        lock = threading.Lock()
+
+        def work(p):
+            r = prepare_and_run(p) if a.ephemeral else run_pair(prepare(p))
+            with lock, open(path, "a") as f:  # append as each pair finishes: an interrupted run resumes
+                f.write(json.dumps(r) + "\n")
+            return r
+        list(ex.map(work, todo))
+
+    print("jsonl:", path)
+    recs, skips = load_jsonl(path)
     md = summarize(recs, skips)
     Path(a.out).write_text(md)
     print(md)

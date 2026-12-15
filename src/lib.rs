@@ -125,22 +125,27 @@ pub fn is_alert(f: &Finding) -> bool {
             false
         }
         Kind::InstallScript if matches!(f.file.as_str(), "package.json" | "setup.py") => true,
-        _ => !f.file.to_lowercase().split('/').any(|s| {
-            matches!(
-                s,
-                "test"
-                    | "tests"
-                    | "testing"
-                    | ".github"
-                    | "example"
-                    | "examples"
-                    | "doc"
-                    | "docs"
-                    | "benchmark"
-                    | "benchmarks"
-            )
-        }),
+        _ => shipped_path(&f.file),
     }
+}
+
+/// False for test, docs, example, benchmark and CI paths.
+fn shipped_path(file: &str) -> bool {
+    !file.to_lowercase().split('/').any(|s| {
+        matches!(
+            s,
+            "test"
+                | "tests"
+                | "testing"
+                | ".github"
+                | "example"
+                | "examples"
+                | "doc"
+                | "docs"
+                | "benchmark"
+                | "benchmarks"
+        )
+    })
 }
 
 /// Detail suffix of a finding in a `.py` file that an sdist does not install (see `unshipped_py`).
@@ -269,17 +274,31 @@ pub fn diff_paths(old: &Path, new: &Path) -> Result<Vec<Finding>> {
 }
 
 fn diff(old: source::Files, new: source::Files) -> Vec<Finding> {
-    let seen: HashSet<_> = caps::extract(&old)
-        .into_iter()
-        .map(|f| (f.kind, f.detail))
+    // A new finding in a shipped location is hidden only by the same capability in a shipped
+    // location of the old version: a capability that lived in old test/tooling code must not mask
+    // it. New findings in non-shipped locations are hidden by any old occurrence.
+    let old_unshipped = unshipped_py(&old);
+    let old_found = caps::extract(&old);
+    let eligible = |f: &Finding, unshipped: &HashSet<String>| {
+        matches!(f.file.as_str(), "package.json" | "setup.py")
+            || (shipped_path(&f.file) && !unshipped.contains(&f.file))
+    };
+    let seen_all: HashSet<_> = old_found.iter().map(|f| (f.kind, f.detail.clone())).collect();
+    let seen_shipped: HashSet<_> = old_found
+        .iter()
+        .filter(|f| eligible(f, &old_unshipped))
+        .map(|f| (f.kind, f.detail.clone()))
         .collect();
+    let new_unshipped = unshipped_py(&new);
     let mut found: Vec<_> = caps::extract(&new)
         .into_iter()
-        .filter(|f| !seen.contains(&(f.kind, f.detail.clone())))
+        .filter(|f| {
+            let k = (f.kind, f.detail.clone());
+            !(if eligible(f, &new_unshipped) { seen_shipped.contains(&k) } else { seen_all.contains(&k) })
+        })
         .collect();
     found.extend(obfuscated(&old, &new));
-    let unshipped = unshipped_py(&new);
-    for f in found.iter_mut().filter(|f| unshipped.contains(&f.file)) {
+    for f in found.iter_mut().filter(|f| new_unshipped.contains(&f.file)) {
         f.detail += UNSHIPPED;
     }
     // the same capability in several files is reported once, preferring an alerting location

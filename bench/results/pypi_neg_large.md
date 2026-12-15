@@ -1,19 +1,19 @@
 # pkgdiff benchmark (pypi)
 
-Generated 2026-12-15 17:32.
+Generated 2026-12-15 17:50.
 
 | metric | value |
 |---|---|
 | **alert-recall** (positives with an `alert` finding) | n/a |
-| **alert-false-alarm** (negatives with an `alert` finding) | 5/779 (0.6%) |
-| alert-false-alarm, 95% Wilson interval | [0.27%, 1.49%] |
+| **alert-false-alarm** (negatives with an `alert` finding) | 7/779 (0.9%) |
+| alert-false-alarm, 95% Wilson interval | [0.44%, 1.84%] |
 | recall (positives with >=1 finding) | n/a |
-| false-alarm rate (negatives with >=1 finding) | 95/779 (12.2%) |
+| false-alarm rate (negatives with >=1 finding) | 98/779 (12.6%) |
 | recall, ignoring EnvAccess-only | n/a |
-| false-alarm, ignoring EnvAccess-only | 56/779 (7.2%) |
+| false-alarm, ignoring EnvAccess-only | 59/779 (7.6%) |
 | recall, ignoring NewDependency-only | n/a |
-| false-alarm, ignoring NewDependency-only | 84/779 (10.8%) |
-| median / p95 ms per diff | 32 / 553 |
+| false-alarm, ignoring NewDependency-only | 87/779 (11.2%) |
+| median / p95 ms per diff | 29 / 544 |
 
 Pairs run: 0 positive, 779 negative. Errors (excluded): {'neg': 10}.
 Skipped positives: none.
@@ -25,9 +25,9 @@ Skipped positives: none.
 | dynamic_code | n/a | 15/779 (1.9%) |
 | env_access | n/a | 58/779 (7.4%) |
 | install_script | n/a | 1/779 (0.1%) |
-| network | n/a | 19/779 (2.4%) |
+| network | n/a | 21/779 (2.7%) |
 | new_dependency | n/a | 17/779 (2.2%) |
-| process_exec | n/a | 12/779 (1.5%) |
+| process_exec | n/a | 14/779 (1.8%) |
 | unparseable | n/a | 4/779 (0.5%) |
 | young_dependency | n/a | 1/779 (0.1%) |
 
@@ -46,8 +46,8 @@ Skipped positives: none.
 - 1x `network` urllib (src/packaging/direct_url.py)
 - 1x `env_access` PYTHON_GIL (tests/test_idna_concurrency.py)
 - 1x `env_access` HYPOTHESIS_PROFILE (tests/test_idna_properties.py)
-- 1x `env_access` CHARSET_NORMALIZER_USE_CYTHON (_build_hook/backend.py)
 - 1x `env_access` CHARSET_NORMALIZER_CYTHON_ABI3 (setup.py)
+- 1x `env_access` CHARSET_NORMALIZER_USE_CYTHON (_build_hook/backend.py)
 
 ## Missed positives (0)
 

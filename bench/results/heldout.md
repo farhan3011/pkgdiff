@@ -1,6 +1,6 @@
 # pkgdiff benchmark (npm)
 
-Generated 2026-12-15 17:24.
+Generated 2026-12-15 17:42.
 
 | metric | value |
 |---|---|
@@ -13,7 +13,7 @@ Generated 2026-12-15 17:24.
 | false-alarm, ignoring EnvAccess-only | 43/583 (7.4%) |
 | recall, ignoring NewDependency-only | 136/136 (100.0%) |
 | false-alarm, ignoring NewDependency-only | 22/583 (3.8%) |
-| median / p95 ms per diff | 13 / 203 |
+| median / p95 ms per diff | 11 / 193 |
 
 Pairs run: 136 positive, 583 negative. Errors (excluded): none.
 Skipped positives: {'package not on registry': 6, 'no clean predecessor': 8}.

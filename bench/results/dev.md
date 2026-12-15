@@ -1,6 +1,6 @@
 # pkgdiff benchmark (npm)
 
-Generated 2026-12-15 17:23.
+Generated 2026-12-15 17:41.
 
 | metric | value |
 |---|---|
@@ -13,7 +13,7 @@ Generated 2026-12-15 17:23.
 | false-alarm, ignoring EnvAccess-only | 19/395 (4.8%) |
 | recall, ignoring NewDependency-only | 143/143 (100.0%) |
 | false-alarm, ignoring NewDependency-only | 7/395 (1.8%) |
-| median / p95 ms per diff | 17 / 643 |
+| median / p95 ms per diff | 9 / 199 |
 
 Pairs run: 143 positive, 395 negative. Errors (excluded): none.
 Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
@@ -52,14 +52,14 @@ Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
 
 - 3x `provenance_drop` gitHead dropped (package.json)
 - 1x `obfuscation` dist/generated/decode-data-html.js (dist/generated/decode-data-html.js)
-- 1x `new_dependency` @typescript/typescript-freebsd-arm64 (package.json)
-- 1x `new_dependency` @typescript/typescript-darwin-x64 (package.json)
-- 1x `new_dependency` @typescript/typescript-darwin-arm64 (package.json)
-- 1x `new_dependency` @typescript/typescript-linux-arm (package.json)
-- 1x `new_dependency` @typescript/typescript-freebsd-x64 (package.json)
-- 1x `new_dependency` @typescript/typescript-openbsd-arm64 (package.json)
 - 1x `new_dependency` @typescript/typescript-linux-arm64 (package.json)
-- 1x `new_dependency` @typescript/typescript-linux-s390x (package.json)
+- 1x `new_dependency` @typescript/typescript-linux-loong64 (package.json)
+- 1x `new_dependency` @typescript/typescript-win32-x64 (package.json)
+- 1x `new_dependency` @typescript/typescript-openbsd-arm64 (package.json)
+- 1x `new_dependency` @typescript/typescript-linux-ppc64 (package.json)
+- 1x `env_access` XDG_RUNTIME_DIR (vendor/vscode-jsonrpc/lib/node/main.js)
+- 1x `new_dependency` @typescript/typescript-linux-riscv64 (package.json)
+- 1x `new_dependency` @typescript/typescript-linux-arm (package.json)
 
 ## Missed positives (0)
 
