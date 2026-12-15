@@ -283,7 +283,10 @@ fn diff(old: source::Files, new: source::Files) -> Vec<Finding> {
         matches!(f.file.as_str(), "package.json" | "setup.py")
             || (shipped_path(&f.file) && !unshipped.contains(&f.file))
     };
-    let seen_all: HashSet<_> = old_found.iter().map(|f| (f.kind, f.detail.clone())).collect();
+    let seen_all: HashSet<_> = old_found
+        .iter()
+        .map(|f| (f.kind, f.detail.clone()))
+        .collect();
     let seen_shipped: HashSet<_> = old_found
         .iter()
         .filter(|f| eligible(f, &old_unshipped))
@@ -294,7 +297,11 @@ fn diff(old: source::Files, new: source::Files) -> Vec<Finding> {
         .into_iter()
         .filter(|f| {
             let k = (f.kind, f.detail.clone());
-            !(if eligible(f, &new_unshipped) { seen_shipped.contains(&k) } else { seen_all.contains(&k) })
+            !(if eligible(f, &new_unshipped) {
+                seen_shipped.contains(&k)
+            } else {
+                seen_all.contains(&k)
+            })
         })
         .collect();
     found.extend(obfuscated(&old, &new));
