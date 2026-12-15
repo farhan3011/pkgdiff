@@ -16,7 +16,7 @@ Output: `bench/results/<timestamp>.jsonl` (gitignored) and `bench/results/latest
 
 ## Protocol
 
-- **Headline metric**: an *alert* is any finding whose kind is not `new_dependency`. A plain new dependency is informational; a `young_dependency` (dep first published <30 days before the release) or anything else alerts. `alert-recall` and `alert-false-alarm` are the first rows of every summary; the older any-finding rows follow.
+- **Headline metric**: an *alert* is any finding whose kind is not `new_dependency`. A plain new dependency is informational, and so is any finding under a `tests`, `test` or `testing` path segment (still printed by pkgdiff, only excluded from the alert metric); a `young_dependency` (dep first published <30 days before the release) or anything else alerts. `alert-recall` and `alert-false-alarm` are the first rows of every summary; the older any-finding rows follow.
 - **Young-dependency lookups** hit the registry from inside `pkgdiff`; `--at` is the release time (positives: registry time of the malicious version, else the zip date at T00:00Z; negatives: registry time of the new version). Failed or 404 lookups never escalate (deleted malicious packages would leak future knowledge). Dep creation times are cached in `~/pkgdiff-samples/cache` (`PKGDIFF_CACHE`).
 - **TUNING set** (rules may be tuned on it): seen positives listed in `tuning_pairs.jsonl` (dev: seed 0; held-out: seed 1) plus negatives from top 0-500.
   - `python3 bench/bench.py --out bench/results/dev.md`

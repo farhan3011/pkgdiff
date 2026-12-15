@@ -1,18 +1,18 @@
-# pkgdiff benchmark
+# pkgdiff benchmark (npm)
 
-Generated 2026-12-15 15:55.
+Generated 2026-12-15 16:16.
 
 | metric | value |
 |---|---|
-| **alert-recall** (positives with a non-NewDependency finding) | 142/143 (99.3%) |
-| **alert-false-alarm** (negatives with a non-NewDependency finding) | 22/395 (5.6%) |
+| **alert-recall** (positives with a non-NewDependency finding outside tests/) | 142/143 (99.3%) |
+| **alert-false-alarm** (negatives with a non-NewDependency finding outside tests/) | 22/395 (5.6%) |
 | recall (positives with >=1 finding) | 142/143 (99.3%) |
 | false-alarm rate (negatives with >=1 finding) | 41/395 (10.4%) |
 | recall, ignoring EnvAccess-only | 142/143 (99.3%) |
 | false-alarm, ignoring EnvAccess-only | 38/395 (9.6%) |
 | recall, ignoring NewDependency-only | 142/143 (99.3%) |
 | false-alarm, ignoring NewDependency-only | 22/395 (5.6%) |
-| median / p95 ms per diff | 9 / 249 |
+| median / p95 ms per diff | 9 / 192 |
 
 Pairs run: 143 positive, 395 negative. Errors (excluded): none.
 Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
@@ -53,11 +53,11 @@ Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
 - 2x `new_dependency` obug (package.json)
 - 2x `new_dependency` verkit (package.json)
 - 2x `new_dependency` semver (package.json)
-- 1x `new_dependency` require-from-string (package.json)
 - 1x `new_dependency` fast-uri (package.json)
+- 1x `new_dependency` require-from-string (package.json)
 - 1x `new_dependency` minipass (package.json)
-- 1x `young_dependency` @typescript/typescript-netbsd-arm64 (package.json)
-- 1x `new_dependency` @typescript/typescript-darwin-x64 (package.json)
+- 1x `new_dependency` @typescript/typescript-aix-ppc64 (package.json)
+- 1x `young_dependency` @typescript/typescript-netbsd-x64 (package.json)
 
 ## Missed positives (1)
 

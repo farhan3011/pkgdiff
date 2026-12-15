@@ -218,7 +218,14 @@ pub fn metadata_deps(path: &str, text: &str) -> Vec<Finding> {
     text.lines()
         .enumerate()
         .take_while(|(_, l)| !l.is_empty())
-        .filter_map(|(i, l)| dep(dep_name(l.strip_prefix("Requires-Dist:")?), path, i))
+        .filter_map(|(i, l)| {
+            let req = l.strip_prefix("Requires-Dist:")?;
+            // `; extra == "x"` marks an optional extra, not a runtime dependency
+            let is_extra = req
+                .split_once(';')
+                .is_some_and(|(_, m)| m.contains("extra"));
+            dep(dep_name(req), path, i).filter(|_| !is_extra)
+        })
         .collect()
 }
 
@@ -244,11 +251,17 @@ pub fn pyproject_deps(path: &str, text: &str) -> Vec<Finding> {
 }
 
 /// Dependencies from an sdist's `*.egg-info/requires.txt` (legacy sdists omit `Requires-Dist`
-/// from PKG-INFO). All sections count, extras included, like `Requires-Dist`.
+/// from PKG-INFO). `[extra]` and `[extra:marker]` sections are optional extras and skipped;
+/// `[:marker]` sections are conditional runtime dependencies.
 pub fn requires_txt_deps(path: &str, text: &str) -> Vec<Finding> {
-    text.lines()
-        .enumerate()
-        .filter(|(_, l)| !l.is_empty() && !l.starts_with('['))
-        .filter_map(|(i, l)| dep(dep_name(l), path, i))
-        .collect()
+    let mut extra = false;
+    let mut out = Vec::new();
+    for (i, l) in text.lines().enumerate() {
+        if let Some(sec) = l.strip_prefix('[') {
+            extra = !sec.starts_with(':');
+        } else if !l.is_empty() && !extra {
+            out.extend(dep(dep_name(l), path, i));
+        }
+    }
+    out
 }

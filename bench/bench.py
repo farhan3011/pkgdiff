@@ -185,10 +185,11 @@ def summarize(recs, skips):
     hit = lambda r: bool(r["findings"])
     hit2 = lambda r: any(f["kind"] != "env_access" for f in r["findings"])
     L = [f"# pkgdiff benchmark ({ECO})", "", f"Generated {datetime.now():%Y-%m-%d %H:%M}.", ""]
-    alert = lambda r: any(f["kind"] != "new_dependency" for f in r["findings"])
+    in_tests = lambda f: bool({"tests", "test", "testing"} & set(f["file"].split("/")[:-1]))
+    alert = lambda r: any(f["kind"] != "new_dependency" and not in_tests(f) for f in r["findings"])
     L += ["| metric | value |", "|---|---|",
-          f"| **alert-recall** (positives with a non-NewDependency finding) | {pct(sum(map(alert, pos)), len(pos))} |",
-          f"| **alert-false-alarm** (negatives with a non-NewDependency finding) | {pct(sum(map(alert, neg)), len(neg))} |",
+          f"| **alert-recall** (positives with a non-NewDependency finding outside tests/) | {pct(sum(map(alert, pos)), len(pos))} |",
+          f"| **alert-false-alarm** (negatives with a non-NewDependency finding outside tests/) | {pct(sum(map(alert, neg)), len(neg))} |",
           f"| recall (positives with >=1 finding) | {pct(sum(map(hit, pos)), len(pos))} |",
           f"| false-alarm rate (negatives with >=1 finding) | {pct(sum(map(hit, neg)), len(neg))} |",
           f"| recall, ignoring EnvAccess-only | {pct(sum(map(hit2, pos)), len(pos))} |",

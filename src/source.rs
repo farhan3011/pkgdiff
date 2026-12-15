@@ -74,40 +74,100 @@ pub fn unzip(f: impl Read + std::io::Seek) -> Result<Files> {
     Ok(normalize(files))
 }
 
-/// Make the package root the directory of the shallowest package.json, PKG-INFO, setup.py or
-/// pyproject.toml (outside node_modules), dropping files outside it. Without one, strip a single
-/// shared top-level directory. A wheel has no marker, so its root is the top level.
+/// `a/b/x.py/b/x.py` (a file path repeated after itself, an artefact of some dataset zips)
+/// -> `a/b/x.py`: the last k >= 2 segments repeat the k before them.
+fn dedouble(p: &str) -> &str {
+    let segs: Vec<&str> = p.split('/').collect();
+    let n = segs.len();
+    for k in 2..=n / 2 {
+        if segs[n - k..] == segs[n - 2 * k..n - k] {
+            let end: usize = segs[..n - k].iter().map(|s| s.len() + 1).sum();
+            return &p[..end - 1];
+        }
+    }
+    p
+}
+
+fn is_archive(p: &str) -> bool {
+    [".zip", ".whl", ".tar.gz", ".tgz"]
+        .iter()
+        .any(|e| p.ends_with(e))
+}
+
+const MARKERS: [&str; 4] = ["package.json", "PKG-INFO", "setup.py", "pyproject.toml"];
+
+/// Find the package root(s) in an archive tree and return the files under them, with paths
+/// relative to the root, so they match the layout of a plain sdist, wheel or npm tarball.
+///
+/// Roots, in priority order:
+/// 1. every dir holding a `<x>.dist-info/METADATA` (an installed/wheel tree; the top level of
+///    a real wheel gives the empty prefix);
+/// 2. the shallowest dir holding package.json, PKG-INFO, setup.py or pyproject.toml outside
+///    the roots above (an sdist-like tree, e.g. a `sources/` sibling);
+/// 3. with no root at all, the single shared top-level directory, if any.
+///
+/// Files from several roots are merged, the first one winning on a path clash. A package that
+/// is just one nested archive (and nothing else) is unpacked one level, in memory.
 fn normalize(mut files: Files) -> Files {
     let in_nm = |p: &str| p.starts_with("node_modules/") || p.contains("/node_modules/");
     files.retain(|(p, _)| !in_nm(p));
-    let root = files
-        .iter()
-        .map(|(p, _)| p.as_str())
-        .filter(|p| {
-            let base = p.rsplit('/').next().unwrap_or(p);
-            matches!(
-                base,
-                "package.json" | "PKG-INFO" | "setup.py" | "pyproject.toml"
-            )
-        })
-        .min_by_key(|p| p.matches('/').count())
-        .map(|p| p[..p.len() - p.rsplit('/').next().unwrap_or(p).len()].to_string());
-    let is_wheel = files.iter().any(|(p, _)| p.contains(".dist-info/METADATA"));
-    let prefix = root.or_else(|| {
-        if is_wheel {
-            return None;
-        }
-        let top = files.first()?.0.split('/').next()?.to_string() + "/";
-        files
+    for (p, _) in &mut files {
+        *p = dedouble(p).to_string();
+    }
+    if !files.is_empty() && files.iter().all(|(p, _)| is_archive(p)) {
+        let inner: Files = files
             .iter()
-            .all(|(p, _)| p.starts_with(&top))
-            .then_some(top)
-    });
-    if let Some(prefix) = prefix {
-        files.retain(|(p, _)| p.starts_with(&prefix));
-        for (p, _) in &mut files {
-            p.drain(..prefix.len());
+            .filter_map(|(p, b)| {
+                let r = if p.ends_with(".zip") || p.ends_with(".whl") {
+                    unzip(std::io::Cursor::new(b.as_slice()))
+                } else {
+                    unpack(b.as_slice())
+                };
+                r.ok()
+            })
+            .flatten()
+            .collect();
+        if !inner.is_empty() {
+            return inner; // already normalized by unzip/unpack
         }
     }
-    files
+    let dir_of = |p: &str| p[..p.len() - p.rsplit('/').next().unwrap_or(p).len()].to_string();
+    let mut roots: Vec<String> = files
+        .iter()
+        .filter(|(p, _)| p.ends_with(".dist-info/METADATA"))
+        .map(|(p, _)| dir_of(dir_of(p).trim_end_matches('/')))
+        .collect();
+    roots.sort();
+    roots.dedup();
+    let outside = |p: &str, roots: &[String]| !roots.iter().any(|r| p.starts_with(r.as_str()));
+    let marker = files
+        .iter()
+        .map(|(p, _)| p.as_str())
+        .filter(|p| MARKERS.contains(&p.rsplit('/').next().unwrap_or(p)) && outside(p, &roots))
+        .min_by_key(|p| p.matches('/').count())
+        .map(dir_of);
+    roots.extend(marker);
+    if roots.is_empty() {
+        let top = files
+            .first()
+            .and_then(|(p, _)| p.split('/').next())
+            .map(|t| t.to_string() + "/");
+        match top {
+            Some(t) if files.iter().all(|(p, _)| p.starts_with(&t)) => roots.push(t),
+            _ => return files,
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Files::new();
+    for r in &roots {
+        for (p, b) in &files {
+            if let Some(rel) = p.strip_prefix(r.as_str())
+                && !rel.is_empty()
+                && seen.insert(rel.to_string())
+            {
+                out.push((rel.to_string(), b.clone()));
+            }
+        }
+    }
+    out
 }
