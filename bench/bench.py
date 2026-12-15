@@ -241,7 +241,10 @@ def load_jsonl(path):
     recs, skips = {}, Counter()
     for line in open(path):
         if line.strip():
-            r = json.loads(line)
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:  # truncated by a crash / full disk: that pair is simply redone
+                continue
             if r["label"] == "skip":
                 skips[r["why"]] += 1
             else:
@@ -388,6 +391,9 @@ def main():
         done = set()
         if a.resume:
             done = {key(r) for r in load_jsonl(path)[0] if not r["error"]}
+            if path.read_bytes()[-1:] not in (b"", b"\n"):
+                with open(path, "a") as f:
+                    f.write("\n")  # terminate a truncated last line before appending
         else:
             path.write_text("".join(json.dumps(dict(label="skip", why=w)) + "\n" for w, n in skips.items() for _ in range(n)))
         todo = [p for p in pairs if key(p) not in done]
