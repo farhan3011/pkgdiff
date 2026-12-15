@@ -168,7 +168,12 @@ def run_pair(pair):
         return rec
     t = time.perf_counter()
     try:
-        r = subprocess.run([str(BIN), "--json", "--eco", ECO, "--at", pair["at"], "--name", pair["name"], str(pair["old_file"]), str(pair["new_file"])],
+        # npm: provenance-drop needs the versions; positives' release doc is read from the dataset
+        # zip (the malicious version is often deleted from the registry)
+        meta = ["--old-ver", pair["old"], "--new-ver", pair["new"]] if ECO == "npm" else []
+        if ECO == "npm" and pair["label"] == "pos":
+            meta += ["--new-meta", str(pair["new_file"])]
+        r = subprocess.run([str(BIN), "--json", "--eco", ECO, "--at", pair["at"], "--name", pair["name"], *meta, str(pair["old_file"]), str(pair["new_file"])],
                            capture_output=True, text=True, timeout=120,
                            env={**os.environ, "PKGDIFF_CACHE": str(DATA.parent / "cache")})
         rec["status"] = r.returncode

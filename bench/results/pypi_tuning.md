@@ -1,18 +1,18 @@
 # pkgdiff benchmark (pypi)
 
-Generated 2026-12-15 16:36.
+Generated 2026-12-15 16:59.
 
 | metric | value |
 |---|---|
 | **alert-recall** (positives with an `alert` finding) | 21/28 (75.0%) |
-| **alert-false-alarm** (negatives with an `alert` finding) | 10/396 (2.5%) |
+| **alert-false-alarm** (negatives with an `alert` finding) | 9/396 (2.3%) |
 | recall (positives with >=1 finding) | 25/28 (89.3%) |
 | false-alarm rate (negatives with >=1 finding) | 40/396 (10.1%) |
 | recall, ignoring EnvAccess-only | 23/28 (82.1%) |
 | false-alarm, ignoring EnvAccess-only | 24/396 (6.1%) |
 | recall, ignoring NewDependency-only | 23/28 (82.1%) |
 | false-alarm, ignoring NewDependency-only | 37/396 (9.3%) |
-| median / p95 ms per diff | 35 / 958 |
+| median / p95 ms per diff | 32 / 856 |
 
 Pairs run: 28 positive, 396 negative. Errors (excluded): none.
 Skipped positives: {'package not on registry': 1}.
@@ -21,7 +21,7 @@ Skipped positives: {'package not on registry': 1}.
 
 | kind | positives | negatives |
 |---|---|---|
-| dynamic_code | 8/28 (28.6%) | 8/396 (2.0%) |
+| dynamic_code | 8/28 (28.6%) | 10/396 (2.5%) |
 | env_access | 9/28 (32.1%) | 23/396 (5.8%) |
 | install_script | 8/28 (28.6%) | 0/396 (0.0%) |
 | network | 6/28 (21.4%) | 6/396 (1.5%) |
@@ -29,7 +29,7 @@ Skipped positives: {'package not on registry': 1}.
 | obfuscation | 3/28 (10.7%) | 0/396 (0.0%) |
 | process_exec | 8/28 (28.6%) | 7/396 (1.8%) |
 | unparseable | 2/28 (7.1%) | 1/396 (0.3%) |
-| young_dependency | 0/28 (0.0%) | 2/396 (0.5%) |
+| young_dependency | 0/28 (0.0%) | 1/396 (0.3%) |
 
 ## Positives by zip month
 
@@ -51,10 +51,10 @@ Skipped positives: {'package not on registry': 1}.
 - 1x `env_access` CHARSET_NORMALIZER_USE_PGO (setup.py)
 - 1x `env_access` ARCHFLAGS (_build_hook/pgo.py)
 - 1x `env_access` * (downstream/run_downstream.py)
-- 1x `network` urllib (tests/resources/update_tzif.py)
-- 1x `dynamic_code` compile (tests/test_tzfile.py)
-- 1x `network` requests (tests/resources/update_tzif.py)
 - 1x `new_dependency` tzdata (PKG-INFO)
+- 1x `network` urllib (tests/resources/update_tzif.py)
+- 1x `env_access` PYTHONTZPATH (src/dateutil/tz/_tzpath.py)
+- 1x `network` requests (tests/resources/update_tzif.py)
 
 ## Missed positives (3)
 

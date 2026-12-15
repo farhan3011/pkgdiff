@@ -6,14 +6,15 @@ Positives 279, negatives 978. Alert = a finding with `alert: true` (see `is_aler
 
 | kind | only: recall | only: false-alarm | removed: recall | removed: false-alarm |
 |---|---|---|---|---|
-| (all kinds) | 275/279 (98.6%) | 9/978 (0.9%) | | |
-| dynamic_code | 174/279 (62.4%) | 2/978 (0.2%) | 268/279 (96.1%) | 7/978 (0.7%) |
-| env_access | 222/279 (79.6%) | 2/978 (0.2%) | 275/279 (98.6%) | 7/978 (0.7%) |
-| install_script | 227/279 (81.4%) | 0/978 (0.0%) | 271/279 (97.1%) | 9/978 (0.9%) |
-| network | 231/279 (82.8%) | 1/978 (0.1%) | 273/279 (97.8%) | 8/978 (0.8%) |
-| obfuscation | 10/279 (3.6%) | 2/978 (0.2%) | 271/279 (97.1%) | 7/978 (0.7%) |
-| process_exec | 139/279 (49.8%) | 0/978 (0.0%) | 274/279 (98.2%) | 9/978 (0.9%) |
-| young_dependency | 18/279 (6.5%) | 2/978 (0.2%) | 257/279 (92.1%) | 7/978 (0.7%) |
+| (all kinds) | 275/279 (98.6%) | 6/978 (0.6%) | | |
+| dynamic_code | 174/279 (62.4%) | 1/978 (0.1%) | 268/279 (96.1%) | 5/978 (0.5%) |
+| env_access | 222/279 (79.6%) | 1/978 (0.1%) | 275/279 (98.6%) | 5/978 (0.5%) |
+| install_script | 227/279 (81.4%) | 0/978 (0.0%) | 271/279 (97.1%) | 6/978 (0.6%) |
+| network | 231/279 (82.8%) | 1/978 (0.1%) | 273/279 (97.8%) | 5/978 (0.5%) |
+| obfuscation | 10/279 (3.6%) | 2/978 (0.2%) | 271/279 (97.1%) | 4/978 (0.4%) |
+| process_exec | 139/279 (49.8%) | 0/978 (0.0%) | 274/279 (98.2%) | 6/978 (0.6%) |
+| provenance_drop | 0/279 (0.0%) | 0/978 (0.0%) | 275/279 (98.6%) | 6/978 (0.6%) |
+| young_dependency | 18/279 (6.5%) | 1/978 (0.1%) | 257/279 (92.1%) | 5/978 (0.5%) |
 
 ## 2. Hard slice (no install hook)
 
@@ -64,7 +65,7 @@ Campaigns with any miss: 2026-05 `no-hook` missed ['@opensearch-project/opensear
 ### hook-introducing bumps
 
 - alert rate: 14/16 (87.5%); errors/skipped: 0
-- kinds in alerting pairs: {'install_script': 14, 'env_access': 4, 'process_exec': 4, 'network': 2, 'unparseable': 4, 'dynamic_code': 2}
+- kinds in alerting pairs: {'install_script': 14, 'env_access': 3, 'process_exec': 4, 'dynamic_code': 1, 'unparseable': 4, 'network': 2}
 - alert rate if install_script is not counted: 10/16
 
   - ALERT esbuild 0.0.0 -> 0.0.4: env_access, install_script, process_exec
@@ -72,7 +73,7 @@ Campaigns with any miss: 2026-05 `no-hook` missed ['@opensearch-project/opensear
   - ALERT @swc/core 1.2.215 -> 1.2.218: env_access, install_script
   - ALERT core-js 2.6.5 -> 2.6.6: env_access, install_script
   - ok    husky 5.0.9 -> 5.1.0: -
-  - ALERT electron 0.4.1 -> 1.3.1: env_access, install_script, process_exec
+  - ALERT electron 0.4.1 -> 1.3.1: install_script, process_exec
   - ok    sqlite3 2.1.3 -> 2.1.4: -
   - ALERT cypress 0.10.0 -> 0.10.1: install_script
   - ALERT prisma 1.1.3 -> 1.2.0: install_script
@@ -82,7 +83,7 @@ Campaigns with any miss: 2026-05 `no-hook` missed ['@opensearch-project/opensear
   - ALERT es5-ext 0.10.53 -> 0.10.54: install_script, unparseable
   - ALERT msw 0.26.2 -> 0.27.0: install_script, unparseable
   - ALERT node-sass 0.2.3 -> 0.2.4: install_script, process_exec
-  - ALERT ssh2 0.8.9 -> 1.0.0: dynamic_code, install_script, network
+  - ALERT ssh2 0.8.9 -> 1.0.0: install_script, network
 
 ### recent bumps (2 most recent stable per package, paired with semver predecessor)
 
@@ -151,13 +152,13 @@ Skipped (unpacked > 15 MB): prisma@7.10.0, prisma@7.10.1, @prisma/client@7.10.0,
 
 ## 5. Honest summary
 
-- The 98.6% recall is carried by a few waves: two campaigns (Shai-Hulud style preinstall/postinstall hooks) are 57% of positives; macro recall over 22 campaigns is 93.9%, the number to quote.
-- Without install hooks recall is 92.2% (n=51) and 89.5% without exec either (n=38); install_script alone gives 81.7% recall at 0.0% false-alarm, so "hook + network" is not the whole story but is most of it.
-- Every miss is a quiet no-hook compromise of a big package (axios, duckdb-wasm, opensearch): the realistic hardest case, and n is tiny.
-- The 4.5% tuning false-alarm rate is on ordinary bumps; bumps that introduce an install hook alert ~94% (by design, n=16), and legit native-build packages still alert ~12% on routine recent bumps (n=56).
+- The 98.6% recall (275/279) is carried by a few waves: two campaigns (Shai-Hulud style preinstall/postinstall hooks) are 57% of positives; macro recall over 22 campaigns is 96.2%, the number to quote.
+- Without install hooks recall is 92.3% (n=52) and 89.7% without exec either (n=39); install_script alone gives 81.4% recall at 0.0% false-alarm, so "hook + network" is not the whole story but is most of it.
+- Every miss is a quiet no-hook compromise of a big package (axios, duckdb-wasm, opensearch, size-sensor): the realistic hardest case, and n is tiny. The ProvenanceDrop metadata signal (gitHead / attestation dropped) fires on all four, but as an alert it costs 0.8 to 1.9 points of false-alarm on tuning data, so it is informational only (see the per-kind table in dev.md and heldout.md).
+- The 0.6% tuning false-alarm rate (6/978: dev 1/395, heldout 5/583) is on ordinary bumps; bumps that introduce an install hook alert 14/16 (87.5%, by design), and legit native-build packages still alert 8.9% on routine recent bumps (5/56).
 - Headline numbers are tuning-set numbers; only the FINAL set is unbiased, and the hook-introduction cohort should be reported next to the false-alarm rate.
 
 Most common false-alarm patterns in section 4:
 1. install_script on legitimate native-build/download hooks (es5-ext, bcrypt, sqlite3, nodemon, cypress, prisma, playwright).
-2. `unparseable` findings (protobufjs, es5-ext, msw) from files the parser cannot read, counted as alerts.
-3. env_access / network / process_exec in binary-downloader installers and config readers (esbuild, puppeteer, node-sass, ssh2, @swc/core, husky, core-js, playwright).
+2. `unparseable` findings (protobufjs, es5-ext, msw, puppeteer) from files the parser cannot read, counted as alerts.
+3. env_access / network / process_exec in binary-downloader installers and config readers (esbuild, puppeteer, node-sass, ssh2, @swc/core, core-js).

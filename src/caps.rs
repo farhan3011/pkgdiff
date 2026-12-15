@@ -92,8 +92,21 @@ fn install_scripts(text: &str, out: &mut Vec<Finding>) {
 
 /// Parse one JS file; `None` if it has syntax errors.
 fn js(path: &str, text: &str) -> Option<Vec<Finding>> {
+    js_at(path, text, 0, None)
+}
+
+/// Max nesting of literal code strings that are analysed (`eval("eval('...')")`).
+const MAX_DEPTH: u8 = 3;
+
+/// `js` for a code string found at `depth` inside a call; its findings are reported at line `pin`.
+fn js_at(path: &str, text: &str, depth: u8, pin: Option<u32>) -> Option<Vec<Finding>> {
     let alloc = Allocator::default();
-    let st = SourceType::from_path(path).unwrap_or_default();
+    // eval'd code is a script; `cjs` also allows a top-level `return` (a Function body)
+    let st = if depth > 0 {
+        SourceType::cjs()
+    } else {
+        SourceType::from_path(path).unwrap_or_default()
+    };
     let ret = Parser::new(&alloc, text, st).parse();
     if ret.fatal_error || ret.diagnostics.has_errors() {
         return None;
@@ -101,6 +114,8 @@ fn js(path: &str, text: &str) -> Option<Vec<Finding>> {
     let mut v = V {
         path,
         text,
+        depth,
+        pin,
         out: Vec::new(),
     };
     v.visit_program(&ret.program);
@@ -110,21 +125,73 @@ fn js(path: &str, text: &str) -> Option<Vec<Finding>> {
 struct V<'t> {
     path: &'t str,
     text: &'t str,
+    depth: u8,
+    pin: Option<u32>,
     out: Vec<Finding>,
 }
 
+/// Concatenation of string literals (`"a" + "b"`, expression-free templates), else None.
+fn lit_text(e: &Expression) -> Option<String> {
+    match e {
+        Expression::StringLiteral(s) => s.value.as_str().map(String::from),
+        Expression::TemplateLiteral(t) if t.expressions.is_empty() => t
+            .quasis
+            .first()?
+            .value
+            .cooked
+            .as_ref()?
+            .as_str()
+            .map(String::from),
+        Expression::BinaryExpression(b) if b.operator == BinaryOperator::Addition => {
+            Some(lit_text(&b.left)? + &lit_text(&b.right)?)
+        }
+        _ => None,
+    }
+}
+
 impl V<'_> {
+    fn line(&self, offset: u32) -> u32 {
+        self.pin.unwrap_or_else(|| {
+            self.text.as_bytes()[..offset as usize]
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count() as u32
+                + 1
+        })
+    }
+
     fn add(&mut self, kind: Kind, detail: &str, offset: u32) {
-        let line = self.text.as_bytes()[..offset as usize]
-            .iter()
-            .filter(|&&b| b == b'\n')
-            .count();
+        let line = self.line(offset);
         self.out.push(Finding {
             kind,
             detail: detail.into(),
             file: self.path.into(),
-            line: line as u32 + 1,
+            line,
         });
+    }
+
+    /// `eval(..)` / `Function(..)`: all-literal arguments are analysed (informational); anything
+    /// computed is a DynamicCode alert. `Function`'s body is its last argument, `eval`'s the first.
+    fn dyn_code(&mut self, name: &str, args: &[Argument], offset: u32) {
+        let lits: Option<Vec<String>> = args
+            .iter()
+            .map(|a| a.as_expression().and_then(lit_text))
+            .collect();
+        let Some(lits) = lits else {
+            return self.add(Kind::DynamicCode, name, offset);
+        };
+        self.add(Kind::DynamicCode, &format!("{name}(literal)"), offset);
+        let code = if name == "Function" {
+            lits.last()
+        } else {
+            lits.first()
+        };
+        if self.depth < MAX_DEPTH
+            && let Some(code) = code
+            && let Some(found) = js_at(self.path, code, self.depth + 1, Some(self.line(offset)))
+        {
+            self.out.extend(found);
+        }
     }
 
     fn host(&mut self, host: Option<String>, offset: u32) {
@@ -210,8 +277,7 @@ impl<'a> Visit<'a> for V<'_> {
                 }
             }
             (Some("require"), _) => self.add(Kind::DynamicCode, "require(dynamic)", start),
-            (Some("eval"), _) => self.add(Kind::DynamicCode, "eval", start),
-            (Some("Function"), _) => self.add(Kind::DynamicCode, "Function", start),
+            (Some(n @ ("eval" | "Function")), _) => self.dyn_code(n, &it.arguments, start),
             _ => {}
         }
         if is_net_call(&it.callee) {
@@ -237,7 +303,7 @@ impl<'a> Visit<'a> for V<'_> {
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
         if ident(&it.callee) == Some("Function") {
-            self.add(Kind::DynamicCode, "Function", it.span.start);
+            self.dyn_code("Function", &it.arguments, it.span.start);
         }
         walk::walk_new_expression(self, it);
     }
@@ -273,4 +339,33 @@ impl<'a> Visit<'a> for V<'_> {
             walk::walk_computed_member_expression(self, it);
         }
     }
+}
+
+/// Byte spans of every string, template and regex literal in a JS or Python file; None on a parse error.
+pub fn literal_spans(path: &str, text: &str) -> Option<Vec<(usize, usize)>> {
+    if path.ends_with(".py") {
+        return crate::py::literal_spans(text);
+    }
+    struct L(Vec<(usize, usize)>);
+    impl<'a> Visit<'a> for L {
+        fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+            self.0.push((it.span.start as usize, it.span.end as usize));
+        }
+        fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
+            self.0.push((it.span.start as usize, it.span.end as usize));
+            walk::walk_template_literal(self, it);
+        }
+        fn visit_reg_exp_literal(&mut self, it: &RegExpLiteral<'a>) {
+            self.0.push((it.span.start as usize, it.span.end as usize));
+        }
+    }
+    let alloc = Allocator::default();
+    let st = SourceType::from_path(path).unwrap_or_default();
+    let ret = Parser::new(&alloc, text, st).parse();
+    if ret.fatal_error || ret.diagnostics.has_errors() {
+        return None;
+    }
+    let mut l = L(Vec::new());
+    l.visit_program(&ret.program);
+    Some(l.0)
 }

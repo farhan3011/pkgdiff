@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench
 
 R = bench.ROOT / "bench/results"
-DEV, HELD = R / "20261215-163347.jsonl", R / "20261215-163504.jsonl"  # latest npm tuning runs (match dev.md / heldout.md)
+DEV, HELD = R / "20261215-165711.jsonl", R / "20261215-165821.jsonl"  # latest npm tuning runs (match dev.md / heldout.md)
 HOOKS = ("preinstall", "install", "postinstall")
 PKGS = """esbuild sharp puppeteer @swc/core core-js husky electron bcrypt sqlite3 canvas cypress prisma @prisma/client
 playwright protobufjs nodemon es5-ext fsevents msw deasync re2 grpc node-sass leveldown utf-8-validate bufferutil
@@ -17,16 +17,16 @@ cpu-features ssh2 unix-dgram better-sqlite3 node-gyp-build keytar""".split()
 MAX_UNPACKED = 15_000_000
 
 
-SUMMARY = """- The 98.6% recall is carried by a few waves: two campaigns (Shai-Hulud style preinstall/postinstall hooks) are 57% of positives; macro recall over 22 campaigns is 93.9%, the number to quote.
-- Without install hooks recall is 92.2% (n=51) and 89.5% without exec either (n=38); install_script alone gives 81.7% recall at 0.0% false-alarm, so "hook + network" is not the whole story but is most of it.
-- Every miss is a quiet no-hook compromise of a big package (axios, duckdb-wasm, opensearch): the realistic hardest case, and n is tiny.
-- The 4.5% tuning false-alarm rate is on ordinary bumps; bumps that introduce an install hook alert ~94% (by design, n=16), and legit native-build packages still alert ~12% on routine recent bumps (n=56).
+SUMMARY = """- The 98.6% recall (275/279) is carried by a few waves: two campaigns (Shai-Hulud style preinstall/postinstall hooks) are 57% of positives; macro recall over 22 campaigns is 96.2%, the number to quote.
+- Without install hooks recall is 92.3% (n=52) and 89.7% without exec either (n=39); install_script alone gives 81.4% recall at 0.0% false-alarm, so "hook + network" is not the whole story but is most of it.
+- Every miss is a quiet no-hook compromise of a big package (axios, duckdb-wasm, opensearch, size-sensor): the realistic hardest case, and n is tiny. The ProvenanceDrop metadata signal (gitHead / attestation dropped) fires on all four, but as an alert it costs 0.8 to 1.9 points of false-alarm on tuning data, so it is informational only (see the per-kind table in dev.md and heldout.md).
+- The 0.6% tuning false-alarm rate (6/978: dev 1/395, heldout 5/583) is on ordinary bumps; bumps that introduce an install hook alert 14/16 (87.5%, by design), and legit native-build packages still alert 8.9% on routine recent bumps (5/56).
 - Headline numbers are tuning-set numbers; only the FINAL set is unbiased, and the hook-introduction cohort should be reported next to the false-alarm rate.
 
 Most common false-alarm patterns in section 4:
 1. install_script on legitimate native-build/download hooks (es5-ext, bcrypt, sqlite3, nodemon, cypress, prisma, playwright).
-2. `unparseable` findings (protobufjs, es5-ext, msw) from files the parser cannot read, counted as alerts.
-3. env_access / network / process_exec in binary-downloader installers and config readers (esbuild, puppeteer, node-sass, ssh2, @swc/core, husky, core-js, playwright)."""
+2. `unparseable` findings (protobufjs, es5-ext, msw, puppeteer) from files the parser cannot read, counted as alerts.
+3. env_access / network / process_exec in binary-downloader installers and config readers (esbuild, puppeteer, node-sass, ssh2, @swc/core, core-js)."""
 
 
 def alert(r, ok=lambda k: True):

@@ -23,3 +23,7 @@ Output: `bench/results/<timestamp>.jsonl` (gitignored) and `bench/results/latest
   - `python3 bench/bench.py --out bench/results/dev.md`
   - `python3 bench/bench.py --seed 1 --exclude <dev jsonl> --top-offset 200 --top 300 --out bench/results/heldout.md`
 - **FINAL TEST set** (never tuned on, run once at the end of the project): `python3 bench/bench.py --final` = all remaining compromised_lib positives not in `tuning_pairs.jsonl`, plus negatives from top-offset 500, top 500, 2 bumps. Writes `bench/results/final.md`.
+
+## Provenance-drop metadata signal (npm)
+
+`pkgdiff` is also given `--old-ver`, `--new-ver` and (positives only) `--new-meta <zip>`: it compares the npm version documents of OLD and NEW (`dist.attestations` and `gitHead` dropped, or `gitHead` unchanged). OLD's document comes from the registry (cached); NEW's from the dataset zip's `package_info-*.json`, read in memory, because malicious versions are often deleted from the registry. Version documents are immutable, so nothing here uses post-release knowledge. `ProvenanceDrop` is informational (not an alert): as an alert it added 0.8 (dev) to 1.9 (heldout) points of false-alarm for 4 extra recalled positives. Its trigger rates are in the per-kind table of each result.

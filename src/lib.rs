@@ -31,12 +31,14 @@ pub enum Kind {
     Unparseable,
     /// A dependency added in package.json.
     NewDependency,
-    /// A JS file whose longest line grew past 1000 chars (minified or packed).
+    /// A JS/Python file that gained a line over 1000 chars that is not one big string/regex literal.
     Obfuscation,
     /// A new dependency first published less than 30 days before the release adding it.
     YoungDependency,
     /// Published code that differs from, or is absent from, the git source at the release tag.
     NotInGit,
+    /// npm release metadata lost its CI provenance: attestation or gitHead dropped, or gitHead reused.
+    ProvenanceDrop,
 }
 
 /// One capability found at a location.
@@ -89,7 +91,6 @@ fn secret_like(name: &str) -> bool {
         .any(|k| n.contains(k))
         || [
             "AWS_",
-            "NPM_",
             "GITHUB_",
             "GH_",
             "PYPI",
@@ -107,6 +108,10 @@ fn secret_like(name: &str) -> bool {
 pub fn is_alert(f: &Finding) -> bool {
     match f.kind {
         Kind::NewDependency => false,
+        // Measured on tuning data: +0.8..1.9 points false-alarm for a handful of quiet-compromise
+        // positives, over the 0.5-point budget. Reported, not alerting; flip to promote.
+        Kind::ProvenanceDrop => false,
+        Kind::DynamicCode if f.detail.ends_with("(literal)") => false,
         Kind::EnvAccess if !secret_like(&f.detail) => false,
         Kind::InstallScript if matches!(f.file.as_str(), "package.json" | "setup.py") => true,
         _ => !f.file.to_lowercase().split('/').any(|s| {
@@ -148,15 +153,58 @@ fn diff(old: source::Files, new: source::Files) -> Vec<Finding> {
     found
 }
 
-/// JS files present in both versions whose longest line went from <= 1000 to > 1000 chars.
+/// A quoted base64-looking blob (no spaces or punctuation, high entropy): a packed payload,
+/// unlike data tables, regexes or prose.
+fn blob(lit: &str) -> bool {
+    let body = lit.trim_matches(['"', '\'', '`']);
+    if body.is_empty()
+        || !body
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"+/=_-".contains(&c))
+    {
+        return false;
+    }
+    let mut n = [0f64; 256];
+    body.bytes().for_each(|c| n[c as usize] += 1.0);
+    let len = body.len() as f64;
+    n.iter()
+        .filter(|&&c| c > 0.0)
+        .map(|c| -(c / len) * (c / len).log2())
+        .sum::<f64>()
+        > 4.5
+}
+
+/// Lines over 1000 chars that are not (>= 80%) one string/template/regex literal: (len, 0-based
+/// line). A base64-like blob literal still counts. Invalid UTF-8 or a parse failure means no
+/// literal info, so every long line counts.
+fn long_lines(path: &str, bytes: &[u8]) -> Vec<(usize, usize)> {
+    let text = std::str::from_utf8(bytes).ok();
+    let mut spans = None; // parsed lazily, only when a long line exists
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (i, l) in bytes.split(|&c| c == b'\n').enumerate() {
+        let end = start + l.len();
+        if l.len() > 1000 {
+            let sp = spans.get_or_insert_with(|| text.and_then(|t| caps::literal_spans(path, t)));
+            let best = sp
+                .iter()
+                .flatten()
+                .map(|&(a, b)| (b.min(end).saturating_sub(a.max(start)), a, b))
+                .max();
+            let data = best.is_some_and(|(c, a, b)| {
+                c * 5 >= l.len() * 4 && !blob(text.map_or("", |t| &t[a..b]))
+            });
+            if !data {
+                out.push((l.len(), i));
+            }
+        }
+        start = end + 1;
+    }
+    out
+}
+
+/// JS/Python files present in both versions that gained a long non-literal line (minified or packed).
 fn obfuscated(old: &source::Files, new: &source::Files) -> Vec<Finding> {
-    let longest = |b: &[u8]| {
-        b.split(|&c| c == b'\n')
-            .enumerate()
-            .map(|(i, l)| (l.len(), i))
-            .max()
-            .unwrap_or((0, 0))
-    };
     let mut out = Vec::new();
     for (path, nb) in new {
         if !matches!(path.rsplit('.').next(), Some("js" | "cjs" | "mjs" | "py")) {
@@ -165,8 +213,9 @@ fn obfuscated(old: &source::Files, new: &source::Files) -> Vec<Finding> {
         let Some((_, ob)) = old.iter().find(|(p, _)| p == path) else {
             continue;
         };
-        let (len, line) = longest(nb);
-        if len > 1000 && longest(ob).0 <= 1000 {
+        if let Some(&(_, line)) = long_lines(path, nb).iter().max()
+            && long_lines(path, ob).is_empty()
+        {
             out.push(Finding {
                 kind: Kind::Obfuscation,
                 detail: path.clone(),
@@ -195,6 +244,79 @@ fn cache_dir() -> Option<std::path::PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache/pkgdiff")))
 }
 
+/// The registry document of one npm version (immutable, so cached in the cache dir).
+fn version_doc(name: &str, ver: &str) -> Result<String> {
+    let cached =
+        cache_dir().map(|d| d.join(format!("vdoc__{}@{ver}.json", name.replace('/', "__"))));
+    if let Some(c) = cached
+        .as_ref()
+        .and_then(|c| std::fs::read_to_string(c).ok())
+    {
+        return Ok(c);
+    }
+    let doc = ureq::get(format!("https://registry.npmjs.org/{name}/{ver}"))
+        .call()
+        .with_context(|| format!("registry lookup for {name}@{ver}"))?
+        .body_mut()
+        .read_to_string()?;
+    if let Some(c) = cached {
+        std::fs::create_dir_all(c.parent().unwrap()).ok();
+        std::fs::write(c, &doc).ok();
+    }
+    Ok(doc)
+}
+
+/// Release-metadata signals from the npm version documents of OLD and NEW: the attestation or
+/// `gitHead` that OLD had is gone, or `gitHead` is the same commit (a republish of old code).
+/// A publisher change is deliberately not a signal (common in healthy projects).
+pub fn provenance_drop(old_doc: &str, new_doc: &str) -> Result<Vec<Finding>> {
+    let (o, n): (serde_json::Value, serde_json::Value) = (
+        serde_json::from_str(old_doc)?,
+        serde_json::from_str(new_doc)?,
+    );
+    let att = |v: &serde_json::Value| !v["dist"]["attestations"].is_null();
+    let head = |v: &serde_json::Value| {
+        v["gitHead"]
+            .as_str()
+            .filter(|h| !h.is_empty())
+            .map(String::from)
+    };
+    let mut out = Vec::new();
+    let mut add = |d: &str| {
+        out.push(Finding {
+            kind: Kind::ProvenanceDrop,
+            detail: d.into(),
+            file: "package.json".into(),
+            line: 1,
+        })
+    };
+    if att(&o) && !att(&n) {
+        add("attestation dropped");
+    }
+    match (head(&o), head(&n)) {
+        (Some(_), None) => add("gitHead dropped"),
+        (Some(a), Some(b)) if a == b => add("gitHead unchanged"),
+        _ => {}
+    }
+    Ok(out)
+}
+
+/// `provenance_drop` for `name` OLD -> NEW from the registry (cached). `new_meta` is a local
+/// document for NEW instead (a `.json` packument or version doc, or a dataset `.zip` holding
+/// `package_info-*.json`), for releases deleted from the registry.
+pub fn provenance_drop_npm(
+    name: &str,
+    old_ver: &str,
+    new_ver: &str,
+    new_meta: Option<&Path>,
+) -> Result<Vec<Finding>> {
+    let new = match new_meta {
+        Some(p) => prov::meta_doc(p, new_ver)?,
+        None => version_doc(name, new_ver)?,
+    };
+    provenance_drop(&version_doc(name, old_ver)?, &new)
+}
+
 fn fetch_tarball(name: &str, ver: &str) -> Result<source::Files> {
     let cached = cache_dir().map(|d| d.join(format!("{}@{ver}.tgz", name.replace('/', "__"))));
     if let Some(b) = cached.as_ref().and_then(|c| std::fs::read(c).ok())
@@ -202,12 +324,7 @@ fn fetch_tarball(name: &str, ver: &str) -> Result<source::Files> {
     {
         return Ok(f);
     }
-    let meta = ureq::get(format!("https://registry.npmjs.org/{name}/{ver}"))
-        .call()
-        .with_context(|| format!("registry lookup for {name}@{ver}"))?
-        .body_mut()
-        .read_to_string()?;
-    let meta: serde_json::Value = serde_json::from_str(&meta)?;
+    let meta: serde_json::Value = serde_json::from_str(&version_doc(name, ver)?)?;
     let url = meta["dist"]["tarball"]
         .as_str()
         .context("no dist.tarball")?;
@@ -431,15 +548,55 @@ fn npm_maintainers(name: &str) -> Result<Vec<String>> {
     Ok(m)
 }
 
-/// True if npm package `dep` has the same scope or a shared maintainer with `parent`.
-/// ponytail: PyPI has no check (author strings are free text), so it never counts as same-owner.
-fn same_owner(parent: &str, dep: &str) -> bool {
+/// PyPI author identities: lowercased `e:<full email>` (author_email / maintainer_email, which may
+/// list several) and `a:<author>`. `UNKNOWN`-style placeholders are dropped. Cached.
+fn pypi_owner(name: &str) -> Result<Vec<String>> {
+    let cache = cache_dir().map(|d| d.join(format!("pyowner__{name}")));
+    if let Some(c) = cache.as_ref().and_then(|c| std::fs::read_to_string(c).ok()) {
+        return Ok(c.lines().map(String::from).collect());
+    }
+    let info = get_json(format!("https://pypi.org/pypi/{name}/json"))?["info"].clone();
+    let field = |k: &str| info[k].as_str().unwrap_or("").trim().to_lowercase();
+    let junk = |s: &str| matches!(s, "" | "unknown" | "none" | "null");
+    let mut ids = Vec::new();
+    for k in ["author_email", "maintainer_email"] {
+        for part in field(k).split(',') {
+            let a = part
+                .rsplit_once('<')
+                .map_or(part, |p| p.1.trim_end_matches(['>', ' ']));
+            if a.contains('@') && !junk(a) {
+                ids.push(format!("e:{}", a.trim()));
+            }
+        }
+    }
+    if !junk(&field("author")) {
+        ids.push(format!("a:{}", field("author")));
+    }
+    if let Some(c) = cache {
+        std::fs::create_dir_all(c.parent().unwrap()).ok();
+        std::fs::write(c, ids.join("\n")).ok();
+    }
+    Ok(ids)
+}
+
+/// True if `dep` has the same owner as `parent`. npm: same scope, a dep scope equal to an
+/// unscoped parent's name, or a shared maintainer. PyPI: a shared author email or author name.
+fn same_owner(eco: Eco, parent: &str, dep: &str) -> bool {
+    if eco == Eco::Pypi {
+        return match (pypi_owner(parent), pypi_owner(dep)) {
+            (Ok(a), Ok(b)) => a.iter().any(|m| b.contains(m)),
+            _ => false,
+        };
+    }
     let scope = |n: &str| {
         n.strip_prefix('@')
             .and_then(|r| r.split_once('/'))
             .map(|s| s.0.to_string())
     };
-    if scope(parent).is_some() && scope(parent) == scope(dep) {
+    let ps = scope(parent);
+    if let Some(d) = scope(dep)
+        && (ps.as_ref() == Some(&d) || (ps.is_none() && parent == d))
+    {
         return true;
     }
     match (npm_maintainers(parent), npm_maintainers(dep)) {
@@ -457,7 +614,7 @@ pub fn enrich_deps(findings: &mut Vec<Finding>, at: &str, eco: Eco, parent: Opti
     for f in findings.iter().filter(|f| f.kind == Kind::NewDependency) {
         match created_time(eco, &f.detail) {
             Ok(c) if is_young_dep(&c, at) => {
-                if eco == Eco::Npm && parent.is_some_and(|p| same_owner(p, &f.detail)) {
+                if parent.is_some_and(|p| same_owner(eco, p, &f.detail)) {
                     continue;
                 }
                 young.push(Finding {

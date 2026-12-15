@@ -2,7 +2,7 @@ use clap::{Parser, Subcommand};
 use owo_colors::OwoColorize;
 use pkgdiff::{
     Eco, Finding, Kind, diff_npm, diff_npm_from, diff_paths, diff_pypi, enrich_deps, is_alert,
-    lock_changes, provenance_from, provenance_npm, release_time, set_no_cache,
+    lock_changes, provenance_drop_npm, provenance_from, provenance_npm, release_time, set_no_cache,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -22,9 +22,18 @@ struct Cli {
     /// Name of the package being diffed (local paths only), for the same-owner dependency check.
     #[arg(long, global = true)]
     name: Option<String>,
-    /// Skip registry lookups for new dependencies.
+    /// Skip registry lookups (young dependencies, provenance drop).
     #[arg(long, global = true)]
     offline: bool,
+    /// Versions of OLD and NEW (local paths only), for the npm provenance-drop check (needs --name).
+    #[arg(long, global = true)]
+    old_ver: Option<String>,
+    #[arg(long, global = true)]
+    new_ver: Option<String>,
+    /// Local document for NEW's release metadata: a packument/version `.json`, or a dataset `.zip`
+    /// with `package_info-*.json` (for releases deleted from the registry).
+    #[arg(long, global = true)]
+    new_meta: Option<PathBuf>,
     /// OLD and NEW paths (directories or .tgz); omit when using a subcommand.
     #[arg(num_args = 2, value_names = ["OLD", "NEW"])]
     paths: Vec<PathBuf>,
@@ -114,7 +123,16 @@ fn main() -> ExitCode {
                 Ok(f)
             }),
         ),
-        (Some(Cmd::Provenance { eco, name, ver, from, repo }), _) => (
+        (
+            Some(Cmd::Provenance {
+                eco,
+                name,
+                ver,
+                from,
+                repo,
+            }),
+            _,
+        ) => (
             format!("{name}@{ver}"),
             (|| {
                 anyhow::ensure!(eco == "npm", "only npm is supported");
@@ -182,6 +200,29 @@ fn main() -> ExitCode {
             None => eprintln!("note: skipping young-dependency check (no --at)"),
         }
     }
+    if !cli.offline && cli.eco != "pypi" {
+        let names = match &cli.cmd {
+            Some(Cmd::Npm {
+                name,
+                old_ver,
+                new_ver,
+                ..
+            }) => Some((name, old_ver, new_ver)),
+            None => cli
+                .name
+                .as_ref()
+                .zip(cli.old_ver.as_ref())
+                .zip(cli.new_ver.as_ref())
+                .map(|((n, o), v)| (n, o, v)),
+            _ => None,
+        };
+        if let Some((n, o, v)) = names {
+            match provenance_drop_npm(n, o, v, cli.new_meta.as_deref()) {
+                Ok(f) => findings.extend(f),
+                Err(e) => eprintln!("note: skipping provenance-drop check: {e:#}"),
+            }
+        }
+    }
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&findings).unwrap());
     } else {
@@ -205,7 +246,8 @@ fn report(label: &str, findings: &[Finding]) {
             | Kind::InstallScript
             | Kind::Unparseable
             | Kind::Obfuscation
-            | Kind::NotInGit => {
+            | Kind::NotInGit
+            | Kind::ProvenanceDrop => {
                 println!("{}", line.red())
             }
             _ => println!("{}", line.yellow()),
@@ -259,6 +301,19 @@ fn lock(
                             match release_time(Eco::Npm, &c.name, &c.new) {
                                 Ok(at) => enrich_deps(&mut f, &at, Eco::Npm, Some(&c.name)),
                                 Err(e) => eprintln!("note: no release time for {}: {e}", c.name),
+                            }
+                        }
+                        f
+                    });
+                    let r = r.map(|mut f| {
+                        if !cli.offline
+                            && let Some(o) = &c.old
+                        {
+                            match provenance_drop_npm(&c.name, o, &c.new, None) {
+                                Ok(d) => f.extend(d),
+                                Err(e) => {
+                                    eprintln!("note: no provenance check for {}: {e:#}", c.name)
+                                }
                             }
                         }
                         f

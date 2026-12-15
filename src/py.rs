@@ -8,10 +8,20 @@ use ruff_text_size::Ranged;
 
 /// Parse one `.py` file; `None` if it has syntax errors.
 pub fn extract(path: &str, text: &str) -> Option<Vec<Finding>> {
+    extract_at(path, text, 0, None)
+}
+
+/// Max nesting of literal code strings that are analysed.
+const MAX_DEPTH: u8 = 3;
+
+/// `extract` for a code string found at `depth` inside a call; its findings are reported at line `pin`.
+fn extract_at(path: &str, text: &str, depth: u8, pin: Option<u32>) -> Option<Vec<Finding>> {
     let parsed = ruff_python_parser::parse_module(text).ok()?;
     let mut v = V {
         path,
         text,
+        depth,
+        pin,
         out: Vec::new(),
     };
     for s in parsed.suite() {
@@ -23,6 +33,8 @@ pub fn extract(path: &str, text: &str) -> Option<Vec<Finding>> {
 struct V<'t> {
     path: &'t str,
     text: &'t str,
+    depth: u8,
+    pin: Option<u32>,
     out: Vec<Finding>,
 }
 
@@ -42,6 +54,17 @@ fn str_lit(e: &Expr) -> Option<&str> {
     }
 }
 
+/// Concatenation of string literals (`"a" + "b"`), else None.
+fn lit_text(e: &Expr) -> Option<String> {
+    match e {
+        Expr::StringLiteral(s) => Some(s.value.to_str().to_string()),
+        Expr::BinOp(b) if b.op == ruff_python_ast::Operator::Add => {
+            Some(lit_text(&b.left)? + &lit_text(&b.right)?)
+        }
+        _ => None,
+    }
+}
+
 /// A string literal, or the leading literal of a `"..." + x` concatenation.
 fn lead_str(e: &Expr) -> Option<&str> {
     match e {
@@ -52,17 +75,46 @@ fn lead_str(e: &Expr) -> Option<&str> {
 }
 
 impl V<'_> {
+    fn line(&self, offset: usize) -> u32 {
+        self.pin.unwrap_or_else(|| {
+            self.text.as_bytes()[..offset]
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count() as u32
+                + 1
+        })
+    }
+
     fn add(&mut self, kind: Kind, detail: &str, offset: usize) {
-        let line = self.text.as_bytes()[..offset]
-            .iter()
-            .filter(|&&b| b == b'\n')
-            .count();
+        let line = self.line(offset);
         self.out.push(Finding {
             kind,
             detail: detail.into(),
             file: self.path.into(),
-            line: line as u32 + 1,
+            line,
         });
+    }
+
+    /// `exec`/`eval`/`compile`: all-literal arguments (keywords too) are analysed (informational);
+    /// anything computed is a DynamicCode alert.
+    fn dyn_code(&mut self, name: &str, c: &ruff_python_ast::ExprCall, offset: usize) {
+        let a = &c.arguments;
+        let all = a
+            .args
+            .iter()
+            .chain(a.keywords.iter().map(|k| &k.value))
+            .all(|e| lit_text(e).is_some());
+        if !all {
+            return self.add(Kind::DynamicCode, name, offset);
+        }
+        self.add(Kind::DynamicCode, &format!("{name}(literal)"), offset);
+        if self.depth < MAX_DEPTH
+            && let Some(code) = a.args.first().and_then(lit_text)
+            && let Some(found) =
+                extract_at(self.path, &code, self.depth + 1, Some(self.line(offset)))
+        {
+            self.out.extend(found);
+        }
     }
 
     fn module(&mut self, name: &str, offset: usize) {
@@ -84,7 +136,7 @@ impl V<'_> {
         let first = c.arguments.args.first();
         let n = name.as_deref().unwrap_or("");
         match n {
-            "exec" | "eval" | "compile" => self.add(Kind::DynamicCode, n, at),
+            "exec" | "eval" | "compile" => self.dyn_code(n, c, at),
             "marshal.loads" => self.add(Kind::DynamicCode, "marshal", at),
             "__import__" if first.is_none_or(|a| str_lit(a).is_none()) => {
                 self.add(Kind::DynamicCode, "__import__(dynamic)", at)
@@ -264,4 +316,27 @@ pub fn requires_txt_deps(path: &str, text: &str) -> Vec<Finding> {
         }
     }
     out
+}
+
+/// Byte spans of every string literal (f-strings and bytes included) in a Python file; None on a parse error.
+pub fn literal_spans(text: &str) -> Option<Vec<(usize, usize)>> {
+    struct L(Vec<(usize, usize)>);
+    impl<'a> Visitor<'a> for L {
+        fn visit_expr(&mut self, e: &'a Expr) {
+            if matches!(
+                e,
+                Expr::StringLiteral(_) | Expr::FString(_) | Expr::BytesLiteral(_)
+            ) {
+                let r = e.range();
+                self.0.push((r.start().to_usize(), r.end().to_usize()));
+            }
+            walk_expr(self, e);
+        }
+    }
+    let parsed = ruff_python_parser::parse_module(text).ok()?;
+    let mut l = L(Vec::new());
+    for s in parsed.suite() {
+        l.visit_stmt(s);
+    }
+    Some(l.0)
 }

@@ -1,18 +1,18 @@
 # pkgdiff benchmark (npm)
 
-Generated 2026-12-15 16:35.
+Generated 2026-12-15 16:58.
 
 | metric | value |
 |---|---|
 | **alert-recall** (positives with an `alert` finding) | 133/136 (97.8%) |
-| **alert-false-alarm** (negatives with an `alert` finding) | 7/583 (1.2%) |
+| **alert-false-alarm** (negatives with an `alert` finding) | 5/583 (0.9%) |
 | recall (positives with >=1 finding) | 136/136 (100.0%) |
-| false-alarm rate (negatives with >=1 finding) | 38/583 (6.5%) |
+| false-alarm rate (negatives with >=1 finding) | 48/583 (8.2%) |
 | recall, ignoring EnvAccess-only | 136/136 (100.0%) |
-| false-alarm, ignoring EnvAccess-only | 33/583 (5.7%) |
-| recall, ignoring NewDependency-only | 133/136 (97.8%) |
-| false-alarm, ignoring NewDependency-only | 12/583 (2.1%) |
-| median / p95 ms per diff | 9 / 215 |
+| false-alarm, ignoring EnvAccess-only | 43/583 (7.4%) |
+| recall, ignoring NewDependency-only | 136/136 (100.0%) |
+| false-alarm, ignoring NewDependency-only | 22/583 (3.8%) |
+| median / p95 ms per diff | 10 / 206 |
 
 Pairs run: 136 positive, 583 negative. Errors (excluded): none.
 Skipped positives: {'package not on registry': 6, 'no clean predecessor': 8}.
@@ -26,8 +26,9 @@ Skipped positives: {'package not on registry': 6, 'no clean predecessor': 8}.
 | install_script | 107/136 (78.7%) | 0/583 (0.0%) |
 | network | 109/136 (80.1%) | 1/583 (0.2%) |
 | new_dependency | 34/136 (25.0%) | 27/583 (4.6%) |
-| obfuscation | 4/136 (2.9%) | 2/583 (0.3%) |
+| obfuscation | 4/136 (2.9%) | 1/583 (0.2%) |
 | process_exec | 72/136 (52.9%) | 0/583 (0.0%) |
+| provenance_drop | 100/136 (73.5%) | 11/583 (1.9%) |
 | young_dependency | 10/136 (7.4%) | 1/583 (0.2%) |
 
 ## Positives by zip month
@@ -46,16 +47,16 @@ Skipped positives: {'package not on registry': 6, 'no clean predecessor': 8}.
 
 ## Top 10 benign findings (number of negative pairs)
 
+- 5x `provenance_drop` gitHead unchanged (package.json)
+- 4x `provenance_drop` attestation dropped (package.json)
 - 2x `new_dependency` es-errors (package.json)
+- 2x `provenance_drop` gitHead dropped (package.json)
 - 2x `new_dependency` es-define-property (package.json)
 - 2x `new_dependency` @humanfs/types (package.json)
 - 2x `new_dependency` @radix-ui/utils (package.json)
 - 1x `dynamic_code` Function (index.js)
 - 1x `new_dependency` hookified (package.json)
 - 1x `new_dependency` unicorn-magic (package.json)
-- 1x `dynamic_code` require(dynamic) (benchmark/index.js)
-- 1x `new_dependency` is-inside-container (package.json)
-- 1x `new_dependency` proxy-agent-negotiate (package.json)
 
 ## Missed positives (0)
 

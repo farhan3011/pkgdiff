@@ -199,3 +199,32 @@ pub fn provenance_npm(name: &str, ver: &str) -> Result<Vec<Finding>> {
     let published = fetch_tarball(name, ver)?;
     Ok(provenance_from(&published, name, ver, None).unwrap_or_default())
 }
+
+/// NEW's version document from a local file: a `.json` packument (`versions[ver]`) or version
+/// doc, or a dataset `.zip` holding `package_info-*.json` (decrypted in memory, never extracted).
+pub fn meta_doc(path: &std::path::Path, ver: &str) -> Result<String> {
+    use std::io::Read;
+    let f = std::fs::File::open(path)?;
+    let text = if path.extension().is_some_and(|e| e == "zip") {
+        let mut z = zip::ZipArchive::new(f)?;
+        let i = (0..z.len())
+            .find(|&i| {
+                z.name_for_index(i).is_some_and(|n| {
+                    let b = n.rsplit('/').next().unwrap_or(n);
+                    b.starts_with("package_info-") && b.ends_with(".json")
+                })
+            })
+            .ok_or_else(|| anyhow::anyhow!("no package_info-*.json in {}", path.display()))?;
+        let mut s = String::new();
+        z.by_index_decrypt(i, b"infected")?.read_to_string(&mut s)?;
+        s
+    } else {
+        std::fs::read_to_string(path)?
+    };
+    let v: Value = serde_json::from_str(&text)?;
+    match v["versions"].get(ver) {
+        Some(d) => Ok(d.to_string()),
+        None if v["versions"].is_object() => anyhow::bail!("{ver} not in packument"),
+        None => Ok(text),
+    }
+}
