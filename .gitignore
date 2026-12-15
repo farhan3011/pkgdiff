@@ -9,3 +9,5 @@ samples/
 
 /target
 bench/results/*.jsonl
+.claude/
+bench/__pycache__/

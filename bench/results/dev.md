@@ -1,18 +1,18 @@
 # pkgdiff benchmark (npm)
 
-Generated 2026-12-15 16:16.
+Generated 2026-12-15 16:33.
 
 | metric | value |
 |---|---|
-| **alert-recall** (positives with a non-NewDependency finding outside tests/) | 142/143 (99.3%) |
-| **alert-false-alarm** (negatives with a non-NewDependency finding outside tests/) | 22/395 (5.6%) |
+| **alert-recall** (positives with an `alert` finding) | 142/143 (99.3%) |
+| **alert-false-alarm** (negatives with an `alert` finding) | 2/395 (0.5%) |
 | recall (positives with >=1 finding) | 142/143 (99.3%) |
-| false-alarm rate (negatives with >=1 finding) | 41/395 (10.4%) |
+| false-alarm rate (negatives with >=1 finding) | 17/395 (4.3%) |
 | recall, ignoring EnvAccess-only | 142/143 (99.3%) |
-| false-alarm, ignoring EnvAccess-only | 38/395 (9.6%) |
+| false-alarm, ignoring EnvAccess-only | 15/395 (3.8%) |
 | recall, ignoring NewDependency-only | 142/143 (99.3%) |
-| false-alarm, ignoring NewDependency-only | 22/395 (5.6%) |
-| median / p95 ms per diff | 9 / 192 |
+| false-alarm, ignoring NewDependency-only | 3/395 (0.8%) |
+| median / p95 ms per diff | 6 / 352 |
 
 Pairs run: 143 positive, 395 negative. Errors (excluded): none.
 Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
@@ -21,14 +21,14 @@ Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
 
 | kind | positives | negatives |
 |---|---|---|
-| dynamic_code | 95/143 (66.4%) | 4/395 (1.0%) |
-| env_access | 123/143 (86.0%) | 8/395 (2.0%) |
+| dynamic_code | 96/143 (67.1%) | 0/395 (0.0%) |
+| env_access | 123/143 (86.0%) | 3/395 (0.8%) |
 | install_script | 120/143 (83.9%) | 0/395 (0.0%) |
-| network | 122/143 (85.3%) | 2/395 (0.5%) |
-| new_dependency | 19/143 (13.3%) | 30/395 (7.6%) |
-| obfuscation | 6/143 (4.2%) | 5/395 (1.3%) |
+| network | 122/143 (85.3%) | 0/395 (0.0%) |
+| new_dependency | 17/143 (11.9%) | 15/395 (3.8%) |
+| obfuscation | 6/143 (4.2%) | 0/395 (0.0%) |
 | process_exec | 67/143 (46.9%) | 0/395 (0.0%) |
-| young_dependency | 8/143 (5.6%) | 7/395 (1.8%) |
+| young_dependency | 8/143 (5.6%) | 1/395 (0.3%) |
 
 ## Positives by zip month
 
@@ -48,16 +48,16 @@ Skipped positives: {'no clean predecessor': 5, 'package not on registry': 2}.
 
 ## Top 10 benign findings (number of negative pairs)
 
-- 3x `obfuscation` lib/index.js (lib/index.js)
-- 2x `new_dependency` debug (package.json)
-- 2x `new_dependency` obug (package.json)
-- 2x `new_dependency` verkit (package.json)
-- 2x `new_dependency` semver (package.json)
-- 1x `new_dependency` fast-uri (package.json)
-- 1x `new_dependency` require-from-string (package.json)
-- 1x `new_dependency` minipass (package.json)
-- 1x `new_dependency` @typescript/typescript-aix-ppc64 (package.json)
-- 1x `young_dependency` @typescript/typescript-netbsd-x64 (package.json)
+- 1x `young_dependency` @typescript/typescript-linux-loong64 (package.json)
+- 1x `young_dependency` @typescript/typescript-openbsd-x64 (package.json)
+- 1x `new_dependency` @typescript/typescript-openbsd-x64 (package.json)
+- 1x `young_dependency` @typescript/typescript-openbsd-arm64 (package.json)
+- 1x `young_dependency` @typescript/typescript-linux-ppc64 (package.json)
+- 1x `young_dependency` @typescript/typescript-linux-riscv64 (package.json)
+- 1x `new_dependency` @typescript/typescript-linux-riscv64 (package.json)
+- 1x `young_dependency` @typescript/typescript-linux-arm64 (package.json)
+- 1x `new_dependency` @typescript/typescript-linux-arm64 (package.json)
+- 1x `new_dependency` @typescript/typescript-linux-mips64el (package.json)
 
 ## Missed positives (1)
 

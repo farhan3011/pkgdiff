@@ -40,7 +40,7 @@ pub enum Kind {
 }
 
 /// One capability found at a location.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     /// What kind of capability.
     pub kind: Kind,
@@ -50,6 +50,81 @@ pub struct Finding {
     pub file: String,
     /// 1-based line.
     pub line: u32,
+}
+
+// JSON adds a derived `alert` field to every finding.
+impl Serialize for Finding {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut st = s.serialize_struct("Finding", 5)?;
+        st.serialize_field("kind", &self.kind)?;
+        st.serialize_field("detail", &self.detail)?;
+        st.serialize_field("file", &self.file)?;
+        st.serialize_field("line", &self.line)?;
+        st.serialize_field("alert", &is_alert(self))?;
+        st.end()
+    }
+}
+
+/// Env var names that look like secrets (or `*`, a whole-environment dump).
+fn secret_like(name: &str) -> bool {
+    let n = name.to_uppercase();
+    n == "*"
+        || [
+            "TOKEN",
+            "SECRET",
+            "PASSW",
+            "PRIVATE",
+            "CREDENTIAL",
+            "AUTH",
+            "SESSION",
+            "COOKIE",
+            "MNEMONIC",
+            "WALLET",
+            "SEED_PHRASE",
+            "API_KEY",
+            "APIKEY",
+        ]
+        .iter()
+        .any(|k| n.contains(k))
+        || [
+            "AWS_",
+            "NPM_",
+            "GITHUB_",
+            "GH_",
+            "PYPI",
+            "TWINE_",
+            "AZURE_",
+            "GCP_",
+            "GOOGLE_APPLICATION",
+            "SSH",
+        ]
+        .iter()
+        .any(|p| n.starts_with(p))
+}
+
+/// Alert vs informational. Informational findings are still reported but do not fail CI.
+pub fn is_alert(f: &Finding) -> bool {
+    match f.kind {
+        Kind::NewDependency => false,
+        Kind::EnvAccess if !secret_like(&f.detail) => false,
+        Kind::InstallScript if matches!(f.file.as_str(), "package.json" | "setup.py") => true,
+        _ => !f.file.to_lowercase().split('/').any(|s| {
+            matches!(
+                s,
+                "test"
+                    | "tests"
+                    | "testing"
+                    | ".github"
+                    | "example"
+                    | "examples"
+                    | "doc"
+                    | "docs"
+                    | "benchmark"
+                    | "benchmarks"
+            )
+        }),
+    }
 }
 
 /// Compare two unpacked packages (directories or `.tgz`), returning capabilities new in `new`.
@@ -333,16 +408,63 @@ fn created_time(eco: Eco, name: &str) -> Result<String> {
     Ok(created)
 }
 
+/// npm maintainer names of a package (cached like `created_time`).
+fn npm_maintainers(name: &str) -> Result<Vec<String>> {
+    let cache = cache_dir().map(|d| d.join(format!("maint__{}", name.replace('/', "__"))));
+    if let Some(c) = cache.as_ref().and_then(|c| std::fs::read_to_string(c).ok()) {
+        return Ok(c.lines().map(String::from).collect());
+    }
+    let v = get_json(format!(
+        "https://registry.npmjs.org/{}",
+        name.replace('/', "%2f")
+    ))?;
+    let m: Vec<String> = v["maintainers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["name"].as_str().map(String::from))
+        .collect();
+    if let Some(c) = cache {
+        std::fs::create_dir_all(c.parent().unwrap()).ok();
+        std::fs::write(c, m.join("\n")).ok();
+    }
+    Ok(m)
+}
+
+/// True if npm package `dep` has the same scope or a shared maintainer with `parent`.
+/// ponytail: PyPI has no check (author strings are free text), so it never counts as same-owner.
+fn same_owner(parent: &str, dep: &str) -> bool {
+    let scope = |n: &str| {
+        n.strip_prefix('@')
+            .and_then(|r| r.split_once('/'))
+            .map(|s| s.0.to_string())
+    };
+    if scope(parent).is_some() && scope(parent) == scope(dep) {
+        return true;
+    }
+    match (npm_maintainers(parent), npm_maintainers(dep)) {
+        (Ok(a), Ok(b)) => a.iter().any(|m| b.contains(m)),
+        _ => false,
+    }
+}
+
 /// Network step: add a `YoungDependency` finding for each `NewDependency` first published
-/// less than 30 days before `at` (RFC 3339 release time). Lookup failures only print a note.
-pub fn enrich_deps(findings: &mut Vec<Finding>, at: &str, eco: Eco) {
+/// less than 30 days before `at` (RFC 3339 release time), unless it is owned by the same
+/// scope or a shared maintainer as `parent` (the package being diffed, if known).
+/// Lookup failures only print a note.
+pub fn enrich_deps(findings: &mut Vec<Finding>, at: &str, eco: Eco, parent: Option<&str>) {
     let mut young = Vec::new();
     for f in findings.iter().filter(|f| f.kind == Kind::NewDependency) {
         match created_time(eco, &f.detail) {
-            Ok(c) if is_young_dep(&c, at) => young.push(Finding {
-                kind: Kind::YoungDependency,
-                ..f.clone()
-            }),
+            Ok(c) if is_young_dep(&c, at) => {
+                if eco == Eco::Npm && parent.is_some_and(|p| same_owner(p, &f.detail)) {
+                    continue;
+                }
+                young.push(Finding {
+                    kind: Kind::YoungDependency,
+                    ..f.clone()
+                })
+            }
             Ok(_) => {}
             Err(e) => eprintln!("note: no registry data for dependency {}: {e}", f.detail),
         }

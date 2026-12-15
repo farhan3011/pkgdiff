@@ -1,8 +1,8 @@
 use clap::{Parser, Subcommand};
 use owo_colors::OwoColorize;
 use pkgdiff::{
-    Eco, Finding, Kind, diff_npm, diff_npm_from, diff_paths, diff_pypi, enrich_deps, lock_changes,
-    provenance_from, provenance_npm, release_time, set_no_cache,
+    Eco, Finding, Kind, diff_npm, diff_npm_from, diff_paths, diff_pypi, enrich_deps, is_alert,
+    lock_changes, provenance_from, provenance_npm, release_time, set_no_cache,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -19,6 +19,9 @@ struct Cli {
     /// Registry for the young-dependency check on local paths: npm (default) or pypi.
     #[arg(long, global = true, default_value = "npm")]
     eco: String,
+    /// Name of the package being diffed (local paths only), for the same-owner dependency check.
+    #[arg(long, global = true)]
+    name: Option<String>,
     /// Skip registry lookups for new dependencies.
     #[arg(long, global = true)]
     offline: bool,
@@ -33,7 +36,7 @@ struct Cli {
 enum Cmd {
     /// Diff every changed package between two package-lock.json files (npm v2/v3).
     ///
-    /// Exit codes: 0 clean; 1 alerts found (any finding except a plain new dependency);
+    /// Exit codes: 0 clean; 1 alerts found (see `is_alert`: informational findings do not count);
     /// 2 no alerts but a registry lookup failed (fail closed), or a usage/input error.
     Lock {
         old_lock: PathBuf,
@@ -170,7 +173,11 @@ fn main() -> ExitCode {
                 } else {
                     Eco::Npm
                 };
-                enrich_deps(&mut findings, &at, eco)
+                let parent = match &cli.cmd {
+                    Some(Cmd::Npm { name, .. } | Cmd::Pypi { name, .. }) => Some(name),
+                    _ => cli.name.as_ref(),
+                };
+                enrich_deps(&mut findings, &at, eco, parent.map(String::as_str))
             }
             None => eprintln!("note: skipping young-dependency check (no --at)"),
         }
@@ -180,7 +187,7 @@ fn main() -> ExitCode {
     } else {
         report(&label, &findings);
     }
-    ExitCode::from(u8::from(!findings.is_empty()))
+    ExitCode::from(u8::from(findings.iter().any(is_alert)))
 }
 
 fn report(label: &str, findings: &[Finding]) {
@@ -188,6 +195,10 @@ fn report(label: &str, findings: &[Finding]) {
     for f in findings {
         let tag = format!("{:?}", f.kind);
         let line = format!("+ [{}] {}  ({}:{})", snake(&tag), f.detail, f.file, f.line);
+        if !is_alert(f) {
+            println!("{}", format!("{line} (info)").dimmed());
+            continue;
+        }
         match f.kind {
             Kind::ProcessExec
             | Kind::DynamicCode
@@ -212,11 +223,6 @@ fn snake(s: &str) -> String {
         o.extend(c.to_lowercase());
     }
     o
-}
-
-/// An alert is any finding except a plain new dependency (same notion as bench).
-fn is_alert(f: &Finding) -> bool {
-    f.kind != Kind::NewDependency
 }
 
 #[derive(serde::Serialize)]
@@ -251,7 +257,7 @@ fn lock(
                     let r = diff_npm_from(&c.name, c.old.as_deref(), &c.new).map(|mut f| {
                         if !cli.offline && f.iter().any(|f| f.kind == Kind::NewDependency) {
                             match release_time(Eco::Npm, &c.name, &c.new) {
-                                Ok(at) => enrich_deps(&mut f, &at, Eco::Npm),
+                                Ok(at) => enrich_deps(&mut f, &at, Eco::Npm, Some(&c.name)),
                                 Err(e) => eprintln!("note: no release time for {}: {e}", c.name),
                             }
                         }
