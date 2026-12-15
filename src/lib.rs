@@ -98,7 +98,30 @@ fn obfuscated(old: &source::Files, new: &source::Files) -> Vec<Finding> {
     out
 }
 
+static NO_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Disable the on-disk cache (tarballs and first-publish times) for this process.
+pub fn set_no_cache(v: bool) {
+    NO_CACHE.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `$PKGDIFF_CACHE`, else `~/.cache/pkgdiff`; None when caching is off.
+fn cache_dir() -> Option<std::path::PathBuf> {
+    if NO_CACHE.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    std::env::var_os("PKGDIFF_CACHE")
+        .map(Into::into)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache/pkgdiff")))
+}
+
 fn fetch_tarball(name: &str, ver: &str) -> Result<source::Files> {
+    let cached = cache_dir().map(|d| d.join(format!("{}@{ver}.tgz", name.replace('/', "__"))));
+    if let Some(b) = cached.as_ref().and_then(|c| std::fs::read(c).ok())
+        && let Ok(f) = source::unpack(b.as_slice())
+    {
+        return Ok(f);
+    }
     let meta = ureq::get(format!("https://registry.npmjs.org/{name}/{ver}"))
         .call()
         .with_context(|| format!("registry lookup for {name}@{ver}"))?
@@ -114,7 +137,12 @@ fn fetch_tarball(name: &str, ver: &str) -> Result<source::Files> {
         .with_config()
         .limit(256 << 20)
         .read_to_vec()?;
-    source::unpack(bytes.as_slice())
+    let files = source::unpack(bytes.as_slice())?;
+    if let Some(c) = cached {
+        std::fs::create_dir_all(c.parent().unwrap()).ok();
+        std::fs::write(c, &bytes).ok(); // raw .tgz, never extracted to disk
+    }
+    Ok(files)
 }
 
 /// Package registry.
@@ -166,10 +194,71 @@ pub fn diff_pypi(name: &str, old_ver: &str, new_ver: &str) -> Result<Vec<Finding
 
 /// Download both versions from the npm registry and compare them (in memory, no caching).
 pub fn diff_npm(name: &str, old_ver: &str, new_ver: &str) -> Result<Vec<Finding>> {
-    Ok(diff(
-        fetch_tarball(name, old_ver)?,
-        fetch_tarball(name, new_ver)?,
-    ))
+    diff_npm_from(name, Some(old_ver), new_ver)
+}
+
+/// Like `diff_npm`; `old_ver: None` diffs against an empty package (every capability is new).
+pub fn diff_npm_from(name: &str, old_ver: Option<&str>, new_ver: &str) -> Result<Vec<Finding>> {
+    let old = match old_ver {
+        Some(v) => fetch_tarball(name, v)?,
+        None => Vec::new(),
+    };
+    Ok(diff(old, fetch_tarball(name, new_ver)?))
+}
+
+/// One package version change implied by a lockfile change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockChange {
+    pub name: String,
+    pub old: Option<String>,
+    pub new: String,
+}
+
+/// (path, name, version) of every registry package in a package-lock.json v2/v3.
+fn lock_entries(lock: &str) -> Result<Vec<(String, String, String)>> {
+    let v: serde_json::Value = serde_json::from_str(lock).context("invalid lockfile JSON")?;
+    let pk = v["packages"]
+        .as_object()
+        .context("lockfile has no `packages` (need v2/v3)")?;
+    Ok(pk
+        .iter()
+        .filter(|(_, e)| {
+            e["link"] != true
+                && !e["resolved"]
+                    .as_str()
+                    .is_some_and(|r| r.starts_with("file:"))
+        })
+        .filter_map(|(path, e)| {
+            let name = path.rsplit_once("node_modules/")?.1;
+            Some((
+                path.clone(),
+                name.to_string(),
+                e["version"].as_str()?.to_string(),
+            ))
+        })
+        .collect())
+}
+
+/// Packages added or re-versioned between two package-lock.json files (removals ignored).
+pub fn lock_changes(old: &str, new: &str) -> Result<Vec<LockChange>> {
+    let old: std::collections::HashMap<_, _> = lock_entries(old)?
+        .into_iter()
+        .map(|(p, _, v)| (p, v))
+        .collect();
+    let mut out: Vec<_> = lock_entries(new)?
+        .into_iter()
+        .filter_map(|(path, name, new)| {
+            let old = old.get(&path).cloned();
+            (old.as_ref() != Some(&new)).then_some(LockChange { name, old, new })
+        })
+        .map(|c| (c.name.clone(), c.old.clone(), c.new.clone()))
+        .collect();
+    out.sort();
+    out.dedup();
+    Ok(out
+        .into_iter()
+        .map(|(name, old, new)| LockChange { name, old, new })
+        .collect())
 }
 
 /// True iff `created` is 0..30 days before `at` (both RFC 3339); false if either fails to parse.
@@ -183,12 +272,11 @@ pub fn is_young_dep(created: &str, at: &str) -> bool {
     (0..30 * 86400).contains(&(a.as_second() - c.as_second()))
 }
 
-/// First-publish time of an npm package, cached in `$PKGDIFF_CACHE` if set. Failures are
+/// First-publish time of an npm package, cached in the cache dir. Failures are
 /// never treated as evidence (deleted malicious packages would leak future knowledge).
 fn created_time(eco: Eco, name: &str) -> Result<String> {
     let prefix = if eco == Eco::Pypi { "pypi__" } else { "" };
-    let cache = std::env::var_os("PKGDIFF_CACHE")
-        .map(|d| std::path::Path::new(&d).join(format!("{prefix}{}", name.replace('/', "__"))));
+    let cache = cache_dir().map(|d| d.join(format!("{prefix}{}", name.replace('/', "__"))));
     if let Some(c) = cache.as_ref().and_then(|c| std::fs::read_to_string(c).ok()) {
         return Ok(c);
     }

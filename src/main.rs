@@ -1,6 +1,9 @@
 use clap::{Parser, Subcommand};
 use owo_colors::OwoColorize;
-use pkgdiff::{Eco, Finding, Kind, diff_npm, diff_paths, diff_pypi, enrich_deps, release_time};
+use pkgdiff::{
+    Eco, Finding, Kind, diff_npm, diff_npm_from, diff_paths, diff_pypi, enrich_deps, lock_changes,
+    release_time, set_no_cache,
+};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -28,6 +31,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Diff every changed package between two package-lock.json files (npm v2/v3).
+    Lock {
+        old_lock: PathBuf,
+        new_lock: PathBuf,
+        /// Parallel registry workers.
+        #[arg(long, default_value_t = 8)]
+        jobs: usize,
+        /// Do not read or write the on-disk cache.
+        #[arg(long)]
+        no_cache: bool,
+    },
     /// Fetch two versions from the npm registry and diff them.
     Npm {
         name: String,
@@ -44,6 +58,22 @@ enum Cmd {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Some(Cmd::Lock {
+        old_lock,
+        new_lock,
+        jobs,
+        no_cache,
+    }) = &cli.cmd
+    {
+        set_no_cache(*no_cache);
+        return match lock(old_lock, new_lock, (*jobs).max(1), &cli) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("error: {e:#}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let (label, res) = match (&cli.cmd, cli.paths.as_slice()) {
         (
             Some(Cmd::Npm {
@@ -67,6 +97,7 @@ fn main() -> ExitCode {
             format!("{name}@{new_ver}"),
             diff_pypi(name, old_ver, new_ver),
         ),
+        (Some(Cmd::Lock { .. }), _) => unreachable!(),
         (None, [old, new]) => (new.display().to_string(), diff_paths(old, new)),
         _ => {
             eprintln!("usage: pkgdiff <OLD> <NEW> | pkgdiff npm|pypi <NAME> <OLD_VER> <NEW_VER>");
@@ -139,4 +170,103 @@ fn snake(s: &str) -> String {
         o.extend(c.to_lowercase());
     }
     o
+}
+
+/// An alert is any finding except a plain new dependency (same notion as bench).
+fn is_alert(f: &Finding) -> bool {
+    f.kind != Kind::NewDependency
+}
+
+#[derive(serde::Serialize)]
+struct PkgResult {
+    name: String,
+    old: Option<String>,
+    new: String,
+    findings: Vec<Finding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+fn lock(
+    old_lock: &PathBuf,
+    new_lock: &PathBuf,
+    jobs: usize,
+    cli: &Cli,
+) -> anyhow::Result<ExitCode> {
+    let start = std::time::Instant::now();
+    let changes = lock_changes(
+        &std::fs::read_to_string(old_lock)?,
+        &std::fs::read_to_string(new_lock)?,
+    )?;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..jobs.min(changes.len()) {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(c) = changes.get(i) else { break };
+                    let r = diff_npm_from(&c.name, c.old.as_deref(), &c.new).map(|mut f| {
+                        if !cli.offline && f.iter().any(|f| f.kind == Kind::NewDependency) {
+                            match release_time(Eco::Npm, &c.name, &c.new) {
+                                Ok(at) => enrich_deps(&mut f, &at, Eco::Npm),
+                                Err(e) => eprintln!("note: no release time for {}: {e}", c.name),
+                            }
+                        }
+                        f
+                    });
+                    let (findings, error) = match r {
+                        Ok(f) => (f, None),
+                        Err(e) => (vec![], Some(format!("{e:#}"))),
+                    };
+                    results.lock().unwrap().push((
+                        i,
+                        PkgResult {
+                            name: c.name.clone(),
+                            old: c.old.clone(),
+                            new: c.new.clone(),
+                            findings,
+                            error,
+                        },
+                    ));
+                }
+            });
+        }
+    });
+    let mut results = results.into_inner().unwrap();
+    results.sort_by_key(|(i, _)| *i);
+    let results: Vec<_> = results.into_iter().map(|(_, r)| r).collect();
+    let alerts = results
+        .iter()
+        .filter(|r| r.findings.iter().any(is_alert))
+        .count();
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&results)?);
+    } else {
+        for r in results.iter().filter(|r| !r.findings.is_empty()) {
+            report(
+                &format!(
+                    "{}@{} (from {})",
+                    r.name,
+                    r.new,
+                    r.old.as_deref().unwrap_or("nothing")
+                ),
+                &r.findings,
+            );
+        }
+        println!(
+            "\n{} packages checked, {alerts} with alerts, {:.1}s",
+            results.len(),
+            start.elapsed().as_secs_f64()
+        );
+        for r in results.iter().filter(|r| r.error.is_some()) {
+            println!(
+                "error: {}@{}: {}",
+                r.name,
+                r.new,
+                r.error.as_deref().unwrap()
+            );
+        }
+    }
+    Ok(ExitCode::from(u8::from(alerts > 0)))
 }
