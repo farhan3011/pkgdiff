@@ -90,6 +90,17 @@ Rules were frozen at tag `final-freeze-1` and evaluated **once** on data never u
 
 Positives are real malicious releases from DataDog's `malicious-software-packages-dataset` (compromised legitimate npm packages), each diffed against the previous clean release from the registry. Two mass campaigns make up 56% of npm positives, so read the macro number too. PyPI has no held-out positives (all 28 were used for tuning, 22/28 caught there), and its held-out false-alarm rate (2.3%) is well above the tuning figure (0.9%): **PyPI support is less validated than npm**.
 
+Baselines (random 150 attacks + 300 clean bumps, same pairs for every tool; [details](bench/results/baselines.md)):
+
+| tool | recall | false alarm | median scan |
+|---|---|---|---|
+| pkgdiff | 150/150 | 4/300 (1.3%) | 723 ms incl. downloads |
+| guarddog, threat-* rules, new only | 135/150 (90.0%) | 9/300 (3.0%) | 240 ms |
+| guarddog-diff, threat-* rules | 122/150 (81.3%) | 0/300 (0.0%) | 459 ms |
+| guarddog, all rules, new only | 147/150 (98.0%) | 98/300 (32.7%) | 240 ms |
+
+aegis-scan could not be run: it only checks packages fetched from the registry, not local dirs.
+
 Speed: a diff takes ~9 ms median once both tarballs are local; end to end including downloads and registry lookups it was 633 ms median on an M2 laptop.
 
 <details><summary>Tuning-set numbers (optimistic; rules were adjusted on these)</summary>
