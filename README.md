@@ -76,22 +76,33 @@ Informational (printed dimmed, do not fail CI), because on benign bumps they are
 
 ## Benchmark
 
-**These are TUNING-set numbers.** The rules were adjusted while looking at these pairs, so they are optimistic. A frozen, final held-out run (positives and negatives never used for tuning) is pending; its procedure is in [bench/README.md](bench/README.md).
+### Final held-out result (run once, frozen code)
 
-Positives are real malicious releases from DataDog's `malicious-software-packages-dataset` (compromised legitimate npm packages), each diffed against the previous clean release. Negatives are recent version bumps of top npm/PyPI packages. An alert is a finding with `alert: true`.
+Rules were frozen at tag `final-freeze-1` and evaluated **once** on data never used during development. Metrics were declared in advance; nothing was retuned afterwards. Full report: [bench/results/FINAL.md](bench/results/FINAL.md).
 
 | ecosystem | metric | result |
 |---|---|---|
-| npm | alert-recall, micro (dev 142/143 + held-out 136/136) | 275/279 (98.6%) |
-| npm | alert-recall, campaign-macro (22 campaigns, equal weight) | 96.2% |
-| npm | recall on positives with no install hook | 48/52 (92.3%) |
-| npm | false alarm, 1451 bumps of the top 500 packages | 7/1451 (0.5%), 95% Wilson [0.23%, 0.99%] |
-| npm | false alarm, held-out negatives | 5/583 (0.9%), [0.37%, 1.99%] |
-| PyPI | alert-recall (n=28, tuning only) | 22/28 (78.6%) |
-| PyPI | false alarm, 779 bumps of the top 200 packages | 7/779 (0.9%), [0.44%, 1.84%] |
-| PyPI | false alarm, tuning negatives | 4/396 (1.0%), [0.39%, 2.57%] |
+| npm | **recall**: real hijacked releases that alert | **1068/1073 (99.5%)** |
+| npm | recall, campaign-macro (36 campaigns, equal weight) | 95.4% |
+| npm | recall on attacks with **no install hook** | 246/251 (98.0%) |
+| npm | **false alarm**: 980 clean bumps (top packages ranked 500-1000) | **10/980 (1.0%)**, 95% Wilson [0.56%, 1.87%] |
+| PyPI | false alarm: 918 clean bumps (top packages ranked 200-700) | 21/918 (2.3%), [1.50%, 3.47%] |
 
-Notes: the npm positives are dominated by a few mass campaigns (two account for over half), so micro recall flatters; read the macro number. PyPI positives are few; treat that recall as a rough indicator. Median time per diff is 9-32 ms (p95 under 1 s), excluding downloads. Reports: [bench/results/dev.md](bench/results/dev.md), [heldout.md](bench/results/heldout.md), [pypi_tuning.md](bench/results/pypi_tuning.md), [npm_neg_large.md](bench/results/npm_neg_large.md), [pypi_neg_large.md](bench/results/pypi_neg_large.md), [audit.md](bench/results/audit.md) (per-kind ablation, hard slices, campaigns).
+Positives are real malicious releases from DataDog's `malicious-software-packages-dataset` (compromised legitimate npm packages), each diffed against the previous clean release from the registry. Two mass campaigns make up 56% of npm positives, so read the macro number too. PyPI has no held-out positives (all 28 were used for tuning, 22/28 caught there), and its held-out false-alarm rate (2.3%) is well above the tuning figure (0.9%): **PyPI support is less validated than npm**.
+
+Speed: a diff takes ~9 ms median once both tarballs are local; end to end including downloads and registry lookups it was 633 ms median on an M2 laptop.
+
+<details><summary>Tuning-set numbers (optimistic; rules were adjusted on these)</summary>
+
+| ecosystem | metric | result |
+|---|---|---|
+| npm | alert-recall (dev + held-out tuning) | 275/279 (98.6%) |
+| npm | false alarm, 1451 bumps of the top 500 packages | 11/1451 (0.8%) |
+| PyPI | alert-recall (n=28) | 22/28 (78.6%) |
+| PyPI | false alarm, 779 bumps of the top 200 packages | 7/778 (0.9%) |
+
+Reports: [dev.md](bench/results/dev.md), [heldout.md](bench/results/heldout.md), [pypi_tuning.md](bench/results/pypi_tuning.md), [npm_neg_large.md](bench/results/npm_neg_large.md), [pypi_neg_large.md](bench/results/pypi_neg_large.md), [audit.md](bench/results/audit.md), [redteam.md](bench/results/redteam.md) (40 crafted evasions, all caught).
+</details>
 
 ## Limitations and known evasions
 
